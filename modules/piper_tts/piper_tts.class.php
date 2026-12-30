@@ -81,14 +81,19 @@ class piper_tts extends module
             $this->config['PIPER_BIN'] = '/usr/local/bin/piper';
         }
         $root = defined('ROOT') ? rtrim(ROOT, '/') : '';
+        // Старые установки держат модели в /opt/piper/voices. На чистой
+        // системе каталог движка создаётся в cms/piper (доступен www-data).
+        $fallbackModelsDir = ($root !== '' && !is_dir('/opt/piper') && is_dir($root . '/cms/piper/voices'))
+            ? $root . '/cms/piper/voices'
+            : '';
         if (!isset($this->config['MODELS_DIR']) || trim($this->config['MODELS_DIR']) === '') {
-            // Старые установки держат модели в /opt/piper/voices. На чистой
-            // системе каталог движка создаётся в cms/piper (доступен www-data).
-            $defaultModelsDir = '/opt/piper/voices';
-            if ($root !== '' && !is_dir('/opt/piper') && is_dir($root . '/cms/piper/voices')) {
-                $defaultModelsDir = $root . '/cms/piper/voices';
+            $this->config['MODELS_DIR'] = $fallbackModelsDir !== '' ? $fallbackModelsDir : '/opt/piper/voices';
+        } elseif ($this->config['MODELS_DIR'] === '/opt/piper/voices' && $fallbackModelsDir !== '') {
+            // Значение по умолчанию могло сохраниться до установки в cms/piper.
+            $this->config['MODELS_DIR'] = $fallbackModelsDir;
+            if (strpos((string)$this->config['MODEL'], '/opt/piper/voices/') === 0) {
+                $this->config['MODEL'] = $fallbackModelsDir . substr($this->config['MODEL'], strlen('/opt/piper/voices'));
             }
-            $this->config['MODELS_DIR'] = $defaultModelsDir;
         }
         // Пустая строка возможна: save в update_settings берёт значение через
         // gr(), а у gr() второй аргумент — это тип, не значение по умолчанию,
