@@ -16,7 +16,7 @@ class piper_tts extends module
     // Версия правил предобработки текста (cleanText/preprocessText). Входит в
     // ключ кэша озвучки: при правке правил старые WAV перестают
     // переиспользоваться. Увеличивайте при изменениях preprocessText/cleanText.
-    const TEXT_VERSION = '6';
+    const TEXT_VERSION = '7';
 
     // Кнопка «Обновить Piper» показывается только когда обновление реально
     // есть или движок не запускается. Проверка версии на PyPI кэшируется
@@ -1430,9 +1430,20 @@ class piper_tts extends module
     }
 
     /** Время словами: «14:30» → «14 часов 30 минут», «14:00» → «14 часов ровно». */
-    private static function timeToText($h, $m, $s = null)
+    private static function timeToText($h, $m, $s = null, $genitive = false)
     {
         $h = (int)$h; $m = (int)$m;
+        if ($genitive) {
+            $out = self::genCardinal($h) . ' ' . (($h % 10 === 1 && $h % 100 !== 11) ? 'часа' : 'часов');
+            if ($m > 0) {
+                $out .= ' ' . self::genCardinal($m, true) . ' ' . (($m % 10 === 1 && $m % 100 !== 11) ? 'минуты' : 'минут');
+            }
+            if ($s !== null && $s !== '') {
+                $s = (int)$s;
+                if ($s > 0) $out .= ' ' . self::genCardinal($s, true) . ' ' . (($s % 10 === 1 && $s % 100 !== 11) ? 'секунды' : 'секунд');
+            }
+            return $out;
+        }
         $out = self::numberWithUnit($h, array('час', 'часа', 'часов'));
         if ($m === 0) {
             $out .= ' ровно';
@@ -1567,7 +1578,10 @@ class piper_tts extends module
                 $d = (int)$m[5]; $mo = (int)$m[6]; $y = (int)$m[7];
             }
             $date = self::dateToText($d, $mo, $y, $m[1] !== '');
-            if ($date === null) return $put($m[0]);
+            if ($date === null) {
+                // Если это не дата, а код вроде 45-67-89 — пусть его заберёт обработчик кодов.
+                return strpos($m[0], '-') !== false ? $m[0] : $put($m[0]);
+            }
             return $put(($m[1] !== '' ? $m[1] . ' ' : '') . $date);
         }, $text);
 
@@ -1596,8 +1610,10 @@ class piper_tts extends module
         }, $text);
 
         // Время ЧЧ:ММ(:СС). Не трогаем смещения вида +03:00 и части URL/портов.
-        $text = preg_replace_callback('~(?<![\d:+\-])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![\d:])~u', function ($m) use ($put) {
-            return $put(self::timeToText($m[1], $m[2], isset($m[3]) && $m[3] !== '' ? $m[3] : null));
+        $text = preg_replace_callback('~(?<![\d:+\-])(?:(?<prep>(?<![\p{L}\p{N}])(?:после|до|около|без|к|ко|с|со)\s+))?([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![\d:])~ui', function ($m) use ($put) {
+            $genitive = isset($m['prep']) && trim($m['prep']) !== '';
+            $time = self::timeToText($m[2], $m[3], isset($m[4]) && $m[4] !== '' ? $m[4] : null, $genitive);
+            return $put((isset($m['prep']) ? $m['prep'] : '') . $time);
         }, $text);
 
         $text = preg_replace_callback('~\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b~u', function ($m) use ($put) {
@@ -1696,22 +1712,27 @@ class piper_tts extends module
             $suffix = isset($m[1]) ? $m[1] : '';
             return ($upper ? 'Установи́' : 'установи́') . $suffix;
         }, $text);
-        // В «спальня» и формах espeak теряет мягкость «ль» перед согласной — сырые фонемы.
-        $spalnya = array(
+        // В «спальня», «будильник», «холодильник» и т.п. espeak теряет мягкость «ль»
+        // перед согласной/на конце — подставляем сырые фонемы с ɭʲ.
+        $rawWords = array(
             'спальня' => 'spˈɑɭʲnʲʌ', 'спальне' => 'spˈɑɭʲnʲi',
             'спальню' => 'spˈɑɭʲnʲu', 'спальни' => 'spˈɑɭʲnʲɪ',
             'спальней' => 'spˈɑɭʲnʲij',
-            'Спальня' => 'spˈɑɭʲnʲʌ', 'Спальне' => 'spˈɑɭʲnʲi',
-            'Спальню' => 'spˈɑɭʲnʲu', 'Спальни' => 'spˈɑɭʲnʲɪ',
-            'Спальней' => 'spˈɑɭʲnʲij',
+            'будильник' => 'budʲˈiɭʲnʲik',
+            'холодильник' => 'xʌɭʌdʲˈiɭʲnʲik',
+            'пользователь' => 'pˈoɭʲzʌvʌtʲiɭʲ',
+            'сколько' => 'skˈoɭʲkʌ',
+            'только' => 'tˈoɭʲkʌ',
+            'сильно' => 'sʲˈiɭʲnʌ',
+            'нельзя' => 'nʲiɭʲʑˈɑ',
         );
-        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(спальня|спальне|спальню|спальни|спальней)(?![\p{L}\p{N}])/ui', function ($m) use ($spalnya) {
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(спальня|спальне|спальню|спальни|спальней|будильник|холодильник|пользователь|сколько|только|сильно|нельзя)(?![\p{L}\p{N}])/ui', function ($m) use ($rawWords) {
             $key = $m[1];
-            if (!isset($spalnya[$key])) {
-                $low = function_exists('mb_strtolower') ? mb_strtolower($key, 'UTF-8') : $key;
-                if (isset($spalnya[$low])) $key = $low;
+            if (!isset($rawWords[$key])) {
+                $low = function_exists('mb_strtolower') ? mb_strtolower($key, 'UTF-8') : strtr($key, 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя');
+                $key = $low;
             }
-            return isset($spalnya[$key]) ? '[[' . $spalnya[$key] . ']]' : $m[0];
+            return isset($rawWords[$key]) ? '[[' . $rawWords[$key] . ']]' : $m[0];
         }, $text);
         return $text;
     }
@@ -1775,8 +1796,9 @@ class piper_tts extends module
             return 'около ' . $sign . self::numberToTextGenitive($n) . ' ' . self::pluralize($n, array('градуса', 'градусов', 'градусов'));
         }, $text);
 
-        $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*°\s*[CСcс]/u', function($m) {
-            return self::numberWithUnit($m[1], array('градус', 'градуса', 'градусов'));
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])([+-])?(\d+(?:[.,]\d+)?)\s*°\s*[CСcс]/u', function($m) {
+            $sign = $m[1] === '+' ? 'плюс ' : (($m[1] === '-' || $m[1] === '−') ? 'минус ' : '');
+            return $sign . self::numberWithUnit($m[2], array('градус', 'градуса', 'градусов'));
         }, $text);
 
         $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*%/u', function($m) {
@@ -1818,6 +1840,25 @@ class piper_tts extends module
                 return self::numberWithUnit($m[1], $forms);
             }, $text);
         }
+
+        // Миллисекунды, объём данных и таблетки — с правильным родом.
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*мс(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('миллисекунда', 'миллисекунды', 'миллисекунд'), true);
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*ГБ(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('гигабайт', 'гигабайта', 'гигабайт'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*МБ(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('мегабайт', 'мегабайта', 'мегабайт'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*КБ(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('килобайт', 'килобайта', 'килобайт'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s+таблетк(а|и|ок)(?![а-яёa-z0-9])/ui', function($m) {
+            $forms = array('таблетка', 'таблетки', 'таблеток');
+            // forms подбираем по числу, а падеж исходного слова не важен для числительного
+            return self::numberWithUnit($m[1], $forms, true);
+        }, $text);
 
         // Секунды и другие короткие единицы: «23 с» → «23 секунды», но «5 с половиной» не трогаем.
         $notSeconds = 'половин|лишн|копейк|чем|учет|учёт|помощ|прицеп|хвост|небольш|утра|вечера|ночи|дня|начала|конца|момента|целью|другой|одной|двумя|тремя|четырьмя|пяти|шести|семи|восьми|девяти|десяти|него|неё|нее|них|тобой|вами|нами|этим|тем|тех|этих|того|сего';
@@ -2697,14 +2738,14 @@ EOD;
             $tail = min(0.85, max(0.35, $dur * 0.5));
             $start = $dur - $tail;
             if ($start < 0.12) {
-                $filter = '[0:a]rubberband=pitch=1.16:formant=preserved[out]';
+                $filter = '[0:a]rubberband=pitch=1.12:formant=preserved[out]';
             } else {
                 $filter = '[0:a]atrim=start=0:end=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS[head];' .
-                    '[0:a]atrim=start=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS,rubberband=pitch=1.24:formant=preserved[tail];' .
+                    '[0:a]atrim=start=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS,rubberband=pitch=1.18:formant=preserved[tail];' .
                     '[head][tail]acrossfade=d=0.035:c1=tri:c2=tri[out]';
             }
         } else {
-            $filter = '[0:a]rubberband=pitch=1.10:formant=preserved,volume=1.25[out]';
+            $filter = '[0:a]rubberband=pitch=1.16:formant=preserved,volume=1.25[out]';
         }
         $cmd = 'ffmpeg -y -i ' . escapeshellarg($wav) . ' -filter_complex ' . escapeshellarg($filter) .
             ' -map "[out]" -ar ' . $rate . ' -ac 1 -f wav -c:a pcm_s16le ' . escapeshellarg($tmp) . ' 2>&1';
