@@ -1,6 +1,7 @@
 <?php
 
 require_once dirname(__FILE__) . '/lib/dictionary.php';
+require_once dirname(__FILE__) . '/lib/pronunciation.php';
 
 class piper_tts extends module
 {
@@ -16,7 +17,7 @@ class piper_tts extends module
     // Версия правил предобработки текста (cleanText/preprocessText). Входит в
     // ключ кэша озвучки: при правке правил старые WAV перестают
     // переиспользоваться. Увеличивайте при изменениях preprocessText/cleanText.
-    const TEXT_VERSION = '7';
+    const TEXT_VERSION = '8';
 
     // Кнопка «Обновить Piper» показывается только когда обновление реально
     // есть или движок не запускается. Проверка версии на PyPI кэшируется
@@ -110,6 +111,18 @@ class piper_tts extends module
         }
         if (!isset($this->config['SENTENCE_SILENCE'])) {
             $this->config['SENTENCE_SILENCE'] = '0.15';
+        }
+        if (!isset($this->config['PAUSE_COMMA'])) {
+            $this->config['PAUSE_COMMA'] = '0.10';
+        }
+        if (!isset($this->config['PAUSE_COLON'])) {
+            $this->config['PAUSE_COLON'] = '0.16';
+        }
+        if (!isset($this->config['PAUSE_DASH'])) {
+            $this->config['PAUSE_DASH'] = '0.22';
+        }
+        if (!isset($this->config['PAUSE_ELLIPSIS'])) {
+            $this->config['PAUSE_ELLIPSIS'] = '0.35';
         }
         if (!isset($this->config['LEAD_SILENCE'])) {
             $this->config['LEAD_SILENCE'] = '1.0';
@@ -893,6 +906,7 @@ class piper_tts extends module
                 $this->config['MODEL'],
                 $this->config['LENGTH_SCALE'],
                 $this->config['SENTENCE_SILENCE'],
+                implode(',', $this->getSpeechPauses()),
                 $this->getLeadSilence(),
                 self::TEXT_VERSION,
             )));
@@ -942,6 +956,10 @@ class piper_tts extends module
 
         $out['LENGTH_SCALE'] = $this->e($this->config['LENGTH_SCALE']);
         $out['SENTENCE_SILENCE'] = $this->e($this->config['SENTENCE_SILENCE']);
+        $out['PAUSE_COMMA'] = $this->e($this->config['PAUSE_COMMA']);
+        $out['PAUSE_COLON'] = $this->e($this->config['PAUSE_COLON']);
+        $out['PAUSE_DASH'] = $this->e($this->config['PAUSE_DASH']);
+        $out['PAUSE_ELLIPSIS'] = $this->e($this->config['PAUSE_ELLIPSIS']);
         $out['LEAD_SILENCE'] = $this->e($this->config['LEAD_SILENCE']);
         $out['USE_CACHE'] = $this->config['USE_CACHE'] ? 'checked' : '';
         $out['CACHE_DIR'] = $this->e($this->config['CACHE_DIR']);
@@ -1036,7 +1054,11 @@ class piper_tts extends module
                 $this->config['MODEL'] = $model;
             }
             $this->config['LENGTH_SCALE'] = gr('length_scale', $this->config['LENGTH_SCALE']);
-            $this->config['SENTENCE_SILENCE'] = gr('sentence_silence', $this->config['SENTENCE_SILENCE']);
+            $this->config['SENTENCE_SILENCE'] = $this->sanitizePause(gr('sentence_silence', $this->config['SENTENCE_SILENCE']), 0.15, 2.0);
+            $this->config['PAUSE_COMMA'] = $this->sanitizePause(gr('pause_comma', $this->config['PAUSE_COMMA']), 0.10, 1.5);
+            $this->config['PAUSE_COLON'] = $this->sanitizePause(gr('pause_colon', $this->config['PAUSE_COLON']), 0.16, 1.5);
+            $this->config['PAUSE_DASH'] = $this->sanitizePause(gr('pause_dash', $this->config['PAUSE_DASH']), 0.22, 2.0);
+            $this->config['PAUSE_ELLIPSIS'] = $this->sanitizePause(gr('pause_ellipsis', $this->config['PAUSE_ELLIPSIS']), 0.35, 2.0);
             $this->config['LEAD_SILENCE'] = sprintf('%.1f', max(0.0, min(5.0, (float)gr('lead_silence', $this->config['LEAD_SILENCE']))));
             $this->config['USE_CACHE'] = gr('use_cache', 0) ? 1 : 0;
             $this->config['CACHE_DIR'] = gr('cache_dir', $this->config['CACHE_DIR']);
@@ -1681,9 +1703,9 @@ class piper_tts extends module
     public static function speechReady($text)
     {
         $text = (string)$text;
-        if (strpos($text, 'ноль') !== false || strpos($text, 'Ноль') !== false) {
-            $text = preg_replace('/(?<![\p{L}\p{N}])ноль(?![\p{L}\p{N}])/ui', '[[nˈoɭʲ]]', $text);
-        }
+        // Многоточие espeak сам по себе не слышит; при однопроходном синтезе
+        // (терминалы, удалённый сервер) разворачиваем его в запятую/точку.
+        $text = self::ellipsisForSpeech($text);
         // Ударения, которые русский espeak ставит не туда (или теряет в потоке).
         // U+0301 после гласной espeak понимает и переносит ударение как надо.
         $text = preg_replace_callback('/(?<![\p{L}\p{N}])как\s+дела(?![\p{L}\p{N}])/ui', function ($m) {
@@ -1712,28 +1734,36 @@ class piper_tts extends module
             $suffix = isset($m[1]) ? $m[1] : '';
             return ($upper ? 'Установи́' : 'установи́') . $suffix;
         }, $text);
-        // В «спальня», «будильник», «холодильник» и т.п. espeak теряет мягкость «ль»
-        // перед согласной/на конце — подставляем сырые фонемы с ɭʲ.
-        $rawWords = array(
-            'спальня' => 'spˈɑɭʲnʲʌ', 'спальне' => 'spˈɑɭʲnʲi',
-            'спальню' => 'spˈɑɭʲnʲu', 'спальни' => 'spˈɑɭʲnʲɪ',
-            'спальней' => 'spˈɑɭʲnʲij',
-            'будильник' => 'budʲˈiɭʲnʲik',
-            'холодильник' => 'xʌɭʌdʲˈiɭʲnʲik',
-            'пользователь' => 'pˈoɭʲzʌvʌtʲiɭʲ',
-            'сколько' => 'skˈoɭʲkʌ',
-            'только' => 'tˈoɭʲkʌ',
-            'сильно' => 'sʲˈiɭʲnʌ',
-            'нельзя' => 'nʲiɭʲʑˈɑ',
-        );
-        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(спальня|спальне|спальню|спальни|спальней|будильник|холодильник|пользователь|сколько|только|сильно|нельзя)(?![\p{L}\p{N}])/ui', function ($m) use ($rawWords) {
-            $key = $m[1];
-            if (!isset($rawWords[$key])) {
-                $low = function_exists('mb_strtolower') ? mb_strtolower($key, 'UTF-8') : strtr($key, 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя');
-                $key = $low;
-            }
-            return isset($rawWords[$key]) ? '[[' . $rawWords[$key] . ']]' : $m[0];
+        // «в 2026 году» — предложный падеж с ударением на «у»: «году́».
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])году(?![\p{L}\p{N}])/ui', function ($m) {
+            return preg_match('/^\p{Lu}/u', $m[0]) ? 'Году́' : 'году́';
         }, $text);
+        // «еще» без ё espeak читает как «еще́» с [e] — возвращаем «ещё».
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])еще(?![\p{L}\p{N}])/ui', function ($m) {
+            return preg_match('/^\p{Lu}/u', $m[0]) ? 'Ещё' : 'ещё';
+        }, $text);
+        // «дверь на замке́» — замо́к, а не за́мок; espeak по умолчанию ставит за́мке.
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])на\s+замке(?![\p{L}\p{N}])/ui', function ($m) {
+            return preg_replace('/замке/iu', 'замке́', $m[0]);
+        }, $text);
+        // Слова с внутренним «ь» (льн, льк, льш, рь и т.п.), где espeak теряет
+        // палатализацию: подставляем блок сырых фонем [[...]]. В интерфейсе
+        // и «Разборе» остаётся обычный текст.
+        static $lowerMap = null;
+        if ($lowerMap === null) {
+            $up = preg_split('//u', 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', -1, PREG_SPLIT_NO_EMPTY);
+            $lo = preg_split('//u', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя', -1, PREG_SPLIT_NO_EMPTY);
+            $lowerMap = (is_array($up) && is_array($lo)) ? array_combine($up, $lo) : array();
+        }
+        $rawWords = PiperPronunciation::softSignWords();
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])([А-Яа-яЁё]+)(?![\p{L}\p{N}])/u', function ($m) use ($rawWords, $lowerMap) {
+            $low = function_exists('mb_strtolower') ? mb_strtolower($m[1], 'UTF-8') : strtr($m[1], $lowerMap);
+            return isset($rawWords[$low]) ? '[[' . $rawWords[$low] . ']]' : $m[1];
+        }, $text);
+        // Конечный «ь» после л/н/п/б/ф/в/к/г/х espeak тоже часто теряет:
+        // дописываем к слову отдельный блок ʲ, не разрывая остальные фонемы.
+        // После т/д/с/з/м espeak уже ставит ʲ, после ж/ш/ц/ч/щ мягкость не нужна.
+        $text = preg_replace('/(?<![\p{L}\p{N}])([А-Яа-яЁё]*[лнпбфвкгх]ь)(?![\p{L}\p{N}])/ui', '$1[[ʲ]]', $text);
         return $text;
     }
 
@@ -2070,37 +2100,68 @@ class piper_tts extends module
     }
 
     /**
-     * Приводим знаки препинания к виду, который Piper/espeak реально слышит:
-     * многоточие и скобки он молча выбрасывает, короткий дефис с пробелами —
-     * тоже. Меняем их на запятые/точку/тире, чтобы интонация и паузы не терялись.
+     * Приводим знаки препинания к виду, который понимает наш разбор пауз:
+     * многоточие оставляем одним символом «…» (его пауза настраивается
+     * отдельно), скобки превращаем в паузы-запятые, короткий дефис с
+     * пробелами — в тире. Для однопроходного espeak многоточие потом
+     * разворачивается в запятую/точку в ellipsisForSpeech().
      */
     private static function normalizePunctuation($text)
     {
         $text = (string)$text;
-        // Многоточие: в середине фразы — пауза-запятая, в конце/перед заглавной — точка.
-        $text = preg_replace_callback('/(?:\.{3,}|…)(\s*)([^\s]?)/u', function($m) {
-            $next = isset($m[2]) ? $m[2] : '';
-            if ($next === '') return '.';
-            if (preg_match('/^\p{Ll}/u', $next)) return ', ' . $next;
-            if (preg_match('/^[?!.,;:]/u', $next)) return $next;
-            return '. ' . $next;
-        }, $text);
+        // Многоточие — один символ «…»; его пауза задаётся PAUSE_ELLIPSIS.
+        $text = preg_replace('/(?:\.{3,}|…)+/u', '…', $text);
+        $text = preg_replace('/\s+…/u', '…', $text);
         // Скобки espeak игнорирует — превращаем в паузы-запятые.
         $text = str_replace(array('(', ')'), ', ', $text);
         // Тире с пробелами по краям: espeak понимает «—» как паузу.
         $text = preg_replace('/(?<=\s)[-–—](?=\s)/u', '—', $text);
         // Пробелы перед знаками и дубли запятых после скобок/многоточий.
         for ($i = 0; $i < 2; $i++) {
-            $text = preg_replace('/\s+([,.;:!?])/u', '$1', $text);
+            $text = preg_replace('/\s+([,.;:!?…])/u', '$1', $text);
             $text = preg_replace('/,\s*,+/u', ',', $text);
-            $text = preg_replace('/,\s*([.!?;:])/u', '$1', $text);
+            $text = preg_replace('/,\s*([.!?;:…])/u', '$1', $text);
         }
+        $text = preg_replace('/…\s*,+\s*/u', '… ', $text);
         $text = preg_replace('/([.!?;:])\s*,+\s*/u', '$1 ', $text);
         $text = preg_replace('/\s*([—–-])\s*,+\s*/u', ' $1 ', $text);
         $text = preg_replace('/([!?])\1+/u', '$1', $text);
         $text = preg_replace('/^[,\s]+/u', '', $text);
         $text = preg_replace('/,\s*$/u', '.', $text);
         return trim(preg_replace('/[ \t]{2,}/u', ' ', $text));
+    }
+
+    /** Многоточие для однопроходного синтеза (терминалы, удалённый сервер): «…» → запятая/точка. */
+    public static function ellipsisForSpeech($text)
+    {
+        $text = preg_replace('/(?:\.{3,}|…)+/u', '…', (string)$text);
+        return preg_replace_callback('/…(\s*)([^\s]?)/u', function($m) {
+            $next = isset($m[2]) ? $m[2] : '';
+            if ($next === '') return '.';
+            if (preg_match('/^\p{Ll}/u', $next)) return ', ' . $next;
+            if (preg_match('/^[?!.,;:]/u', $next)) return $next;
+            return '. ' . $next;
+        }, $text);
+    }
+
+    /** Значение паузы из настроек: непустое число в пределах [0, $max], по умолчанию — $default. */
+    private function sanitizePause($value, $default = 0.0, $max = 2.0)
+    {
+        $v = trim((string)$value);
+        if ($v === '' || !is_numeric($v)) $v = $default;
+        return sprintf('%.2f', max(0.0, min($max, (float)$v)));
+    }
+
+    /** Настраиваемые паузы между сегментами (секунды). */
+    private function getSpeechPauses()
+    {
+        return array(
+            'sentence' => (float)$this->sanitizePause(isset($this->config['SENTENCE_SILENCE']) ? $this->config['SENTENCE_SILENCE'] : '0.15', 0.15, 2.0),
+            'comma'    => (float)$this->sanitizePause(isset($this->config['PAUSE_COMMA']) ? $this->config['PAUSE_COMMA'] : '0.10', 0.10, 1.5),
+            'colon'    => (float)$this->sanitizePause(isset($this->config['PAUSE_COLON']) ? $this->config['PAUSE_COLON'] : '0.16', 0.16, 1.5),
+            'dash'     => (float)$this->sanitizePause(isset($this->config['PAUSE_DASH']) ? $this->config['PAUSE_DASH'] : '0.22', 0.22, 2.0),
+            'ellipsis' => (float)$this->sanitizePause(isset($this->config['PAUSE_ELLIPSIS']) ? $this->config['PAUSE_ELLIPSIS'] : '0.35', 0.35, 2.0),
+        );
     }
 
     /**
@@ -2166,6 +2227,7 @@ class piper_tts extends module
      */
     private function synthesizeRemoteWithSilence($text, $path)
     {
+        $text = self::ellipsisForSpeech($text);
         $silence = (float)$this->config['SENTENCE_SILENCE'];
         $sentences = $this->splitSentences($text);
 
@@ -2514,6 +2576,10 @@ EOD;
         if (($v = gr('model')) !== '') $this->config['MODEL'] = $v;
         if (($v = gr('length_scale')) !== '') $this->config['LENGTH_SCALE'] = $v;
         if (($v = gr('sentence_silence')) !== '') $this->config['SENTENCE_SILENCE'] = $v;
+        if (($v = gr('pause_comma')) !== '') $this->config['PAUSE_COMMA'] = $v;
+        if (($v = gr('pause_colon')) !== '') $this->config['PAUSE_COLON'] = $v;
+        if (($v = gr('pause_dash')) !== '') $this->config['PAUSE_DASH'] = $v;
+        if (($v = gr('pause_ellipsis')) !== '') $this->config['PAUSE_ELLIPSIS'] = $v;
         if (($v = gr('lead_silence')) !== '') $this->config['LEAD_SILENCE'] = $v;
     }
 
@@ -2738,14 +2804,14 @@ EOD;
             $tail = min(0.85, max(0.35, $dur * 0.5));
             $start = $dur - $tail;
             if ($start < 0.12) {
-                $filter = '[0:a]rubberband=pitch=1.12:formant=preserved[out]';
+                $filter = '[0:a]rubberband=pitch=1.05:formant=preserved[out]';
             } else {
                 $filter = '[0:a]atrim=start=0:end=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS[head];' .
-                    '[0:a]atrim=start=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS,rubberband=pitch=1.18:formant=preserved[tail];' .
+                    '[0:a]atrim=start=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS,rubberband=pitch=1.08:formant=preserved[tail];' .
                     '[head][tail]acrossfade=d=0.035:c1=tri:c2=tri[out]';
             }
         } else {
-            $filter = '[0:a]rubberband=pitch=1.16:formant=preserved,volume=1.25[out]';
+            $filter = '[0:a]rubberband=pitch=1.06:formant=preserved,volume=1.15[out]';
         }
         $cmd = 'ffmpeg -y -i ' . escapeshellarg($wav) . ' -filter_complex ' . escapeshellarg($filter) .
             ' -map "[out]" -ar ' . $rate . ' -ac 1 -f wav -c:a pcm_s16le ' . escapeshellarg($tmp) . ' 2>&1';
@@ -2758,68 +2824,221 @@ EOD;
         return false;
     }
 
-    /** Локальный синтез: обычные фразы одним вызовом, с ?/! — по предложениям с интонацией. */
+    /** Интент сегмента по знаку в конце (для ?/! — лёгкий подъём/громкость). */
+    private static function segmentIntent($text)
+    {
+        $t = rtrim((string)$text);
+        if ($t === '') return '';
+        $last = substr($t, -1);
+        if ($last === '?' || preg_match('/\?[.!…]*$/u', $t)) return 'question';
+        if ($last === '!' || preg_match('/![.!…]*$/u', $t)) return 'exclaim';
+        return '';
+    }
+
+    /**
+     * Текст → сегменты по границам предложений и внутренним паузам.
+     * Каждый сегмент синтезируется отдельно, а паузы между ними берутся из
+     * настроек (кому-то нравится длиннее после запятой, кому-то после тире).
+     */
+    private function splitSpeechSegments($text)
+    {
+        $text = trim((string)$text);
+        if ($text === '') return array();
+        $chars = preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        if (!is_array($chars)) return array(array('text' => $text, 'pause' => 'sentence', 'intent' => self::segmentIntent($text)));
+
+        // 1. Делим на предложения: после . ! ? и после многоточия.
+        $sentences = array();
+        $buf = '';
+        $n = count($chars);
+        for ($i = 0; $i < $n; $i++) {
+            $ch = $chars[$i];
+            $buf .= $ch;
+            $boundary = false;
+            if ($ch === '?' || $ch === '!') {
+                while ($i + 1 < $n && ($chars[$i + 1] === '?' || $chars[$i + 1] === '!')) {
+                    $i++;
+                    $buf .= $chars[$i];
+                }
+                $next = ($i + 1 < $n) ? $chars[$i + 1] : '';
+                $boundary = ($next === '' || preg_match('/\s/u', $next));
+            } elseif ($ch === '.') {
+                $next = ($i + 1 < $n) ? $chars[$i + 1] : '';
+                $boundary = ($next === '' || preg_match('/\s/u', $next));
+            } elseif ($ch === '…') {
+                $boundary = true;
+            }
+            if ($boundary) {
+                $s = trim($buf);
+                if ($s !== '') $sentences[] = $s;
+                $buf = '';
+            }
+        }
+        $s = trim($buf);
+        if ($s !== '') $sentences[] = $s;
+
+        // 2. Внутри предложения режем по запятым/тире/двоеточиям/многоточию.
+        $segments = array();
+        foreach ($sentences as $sentence) {
+            $chars = preg_split('//u', $sentence, -1, PREG_SPLIT_NO_EMPTY);
+            if (!is_array($chars)) $chars = array($sentence);
+            $buf = '';
+            $n = count($chars);
+            for ($i = 0; $i < $n; $i++) {
+                $ch = $chars[$i];
+                $pause = '';
+                if ($ch === ',') $pause = 'comma';
+                elseif ($ch === ';' || $ch === ':') $pause = 'colon';
+                elseif ($ch === '—' || $ch === '–') $pause = 'dash';
+                elseif ($ch === '…') $pause = 'ellipsis';
+                if ($pause !== '') {
+                    $segText = trim($buf);
+                    if ($segText !== '') {
+                        $segments[] = array('text' => $segText, 'pause' => $pause, 'intent' => self::segmentIntent($segText));
+                    }
+                    $buf = '';
+                    continue;
+                }
+                $buf .= $ch;
+            }
+            $segText = trim($buf);
+            if ($segText !== '') {
+                $intent = self::segmentIntent($segText);
+                $isEllipsis = (bool)preg_match('/…+$/u', $segText);
+                $pause = $isEllipsis ? 'ellipsis' : 'sentence';
+                if ($isEllipsis) $segText = trim(preg_replace('/…+$/u', '', $segText));
+                if ($segText !== '') {
+                    $segments[] = array('text' => $segText, 'pause' => $pause, 'intent' => $intent);
+                }
+            }
+        }
+        return $segments;
+    }
+
+    /**
+     * Обрезает тишину по краям WAV (16-bit PCM mono), оставляя небольшой запас.
+     * Piper добавляет ~0.2 с тишины в начало каждого фрагмента; без обрезки
+     * паузы между сегментами суммировались бы с этой тишиной и не совпадали
+     * с ползунками.
+     */
+    private function trimWavSilence($wav, $threshold = 0.004, $padStart = 0.02, $padEnd = 0.04)
+    {
+        if (!is_file($wav)) return false;
+        $data = @file_get_contents($wav);
+        if ($data === false || strlen($data) < 44 || substr($data, 0, 4) !== 'RIFF' || substr($data, 8, 4) !== 'WAVE') return false;
+        $len = strlen($data);
+        $pos = 12;
+        $fmt = null;
+        $dataOffset = 0;
+        $dataSize = 0;
+        while ($pos + 8 <= $len) {
+            $id = substr($data, $pos, 4);
+            $sizeArr = unpack('V', substr($data, $pos + 4, 4));
+            $size = $sizeArr[1];
+            $chunkStart = $pos + 8;
+            if ($chunkStart + $size > $len) $size = $len - $chunkStart;
+            if ($id === 'fmt ') {
+                $fmt = substr($data, $chunkStart, $size);
+            } elseif ($id === 'data') {
+                $dataOffset = $chunkStart;
+                $dataSize = $size;
+                break;
+            }
+            $pos = $chunkStart + $size + ($size & 1);
+        }
+        if ($fmt === null || $dataOffset <= 0 || $dataSize < 4) return false;
+        $fv = unpack('vformat/vchannels/Vrate/Vbyterate/valign/vbits', substr($fmt, 0, 16));
+        if ($fv['format'] !== 1 || $fv['channels'] !== 1 || $fv['bits'] !== 16) return false;
+        $sr = (int)$fv['rate'];
+        $samples = intdiv($dataSize, 2);
+        if ($samples <= 0) return false;
+        $pcm = substr($data, $dataOffset, $dataSize);
+        $vals = unpack('v*', $pcm);
+        $thr = $threshold * 32768;
+        $first = -1;
+        $last = -1;
+        for ($i = 1; $i <= $samples; $i++) {
+            $v = $vals[$i];
+            if ($v >= 32768) $v -= 65536;
+            if (abs($v) > $thr) {
+                if ($first < 0) $first = $i - 1;
+                $last = $i - 1;
+            }
+        }
+        if ($first < 0 || $last < 0) return false;
+        $start = max(0, $first - (int)round($padStart * $sr));
+        $end = min($samples, $last + 1 + (int)round($padEnd * $sr));
+        if ($start <= 0 && $end >= $samples) return true;
+        $newPcm = substr($pcm, $start * 2, ($end - $start) * 2);
+        if ($newPcm === false || $newPcm === '') return false;
+        $fmtChunk = 'fmt ' . pack('V', strlen($fmt)) . $fmt . ((strlen($fmt) & 1) ? "\0" : '');
+        $dataChunk = 'data' . pack('V', strlen($newPcm)) . $newPcm . ((strlen($newPcm) & 1) ? "\0" : '');
+        $riff = 'RIFF' . pack('V', 4 + strlen($fmtChunk) + strlen($dataChunk)) . 'WAVE' . $fmtChunk . $dataChunk;
+        return @file_put_contents($wav, $riff) !== false;
+    }
+
+    /** Локальный синтез: сегменты по клаузам, настраиваемые паузы и интонация ?/!. */
     private function synthesizeLocalWithIntonation($clean, $outPath)
     {
-        $spoken = self::speechReady($clean);
-        $hasIntonation = (bool)preg_match('/[?!]/u', $clean);
-        if (!$hasIntonation || !$this->haveTool('ffmpeg')) {
-            return $this->runPiperLocal($spoken, $outPath, null);
+        $segments = $this->splitSpeechSegments($clean);
+        if (!$segments || !$this->haveTool('ffmpeg') || !$this->haveTool('ffprobe')) {
+            return $this->runPiperLocal(self::speechReady($clean), $outPath, null);
         }
-        $sentences = $this->splitSentences($clean);
-        $workDir = $outPath . '.sents';
+        $workDir = $outPath . '.segs';
         if (!@mkdir($workDir, 0777, true) && !is_dir($workDir)) {
-            return $this->runPiperLocal($spoken, $outPath, null);
+            return $this->runPiperLocal(self::speechReady($clean), $outPath, null);
         }
         $ok = true;
         $parts = array();
-        foreach ($sentences as $i => $sentence) {
-            $trim = rtrim($sentence);
-            $intent = '';
-            if (substr($trim, -1) === '?') $intent = 'question';
-            elseif (substr($trim, -1) === '!') $intent = 'exclaim';
+        foreach ($segments as $i => $seg) {
             $part = $workDir . '/part' . $i . '.wav';
-            if (!$this->runPiperLocal(self::speechReady($sentence), $part, 0)) {
+            if (!$this->runPiperLocal(self::speechReady($seg['text']), $part, 0)) {
                 $ok = false;
                 break;
             }
-            if ($intent !== '') $this->applyIntonationToWav($part, $intent);
-            $parts[] = $part;
+            $this->trimWavSilence($part);
+            if ($seg['intent'] !== '') $this->applyIntonationToWav($part, $seg['intent']);
+            $parts[] = array('file' => $part, 'pause' => $seg['pause']);
         }
         if (!$ok || !$parts) {
             $this->removeDir($workDir);
-            return $this->runPiperLocal($spoken, $outPath, null);
+            return $this->runPiperLocal(self::speechReady($clean), $outPath, null);
         }
         if (count($parts) === 1) {
-            if (!@rename($parts[0], $outPath)) @copy($parts[0], $outPath);
+            if (!@rename($parts[0]['file'], $outPath)) @copy($parts[0]['file'], $outPath);
             $this->removeDir($workDir);
             return file_exists($outPath) && filesize($outPath) > 0;
         }
         $rate = 22050;
-        $probe = @shell_exec('ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of csv=p=0 ' . escapeshellarg($parts[0]) . ' 2>/dev/null');
+        $probe = @shell_exec('ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of csv=p=0 ' . escapeshellarg($parts[0]['file']) . ' 2>/dev/null');
         if (is_string($probe) && (int)trim($probe) > 0) $rate = (int)trim($probe);
-        $silence = (float)$this->config['SENTENCE_SILENCE'];
-        $gap = '';
-        if ($silence > 0) {
-            $gap = $workDir . '/gap.wav';
-            exec('ffmpeg -y -f lavfi -i anullsrc=r=' . $rate . ':cl=mono -t ' . escapeshellarg((string)$silence) .
-                ' -c:a pcm_s16le ' . escapeshellarg($gap) . ' 2>/dev/null');
-            if (!file_exists($gap)) $gap = '';
-        }
-        $list = $workDir . '/concat.txt';
+        $pauses = $this->getSpeechPauses();
+        $gapFiles = array();
         $lines = '';
         foreach ($parts as $i => $part) {
-            $lines .= "file '" . str_replace("'", "'\\''", $part) . "'\n";
-            if ($gap !== '' && $i < count($parts) - 1) {
-                $lines .= "file '" . str_replace("'", "'\\''", $gap) . "'\n";
+            $lines .= "file '" . str_replace("'", "'\\''", $part['file']) . "'\n";
+            if ($i >= count($parts) - 1) continue;
+            $ptype = $part['pause'];
+            $secs = isset($pauses[$ptype]) ? $pauses[$ptype] : $pauses['sentence'];
+            if ($secs <= 0.005) continue;
+            $key = sprintf('%.2f', $secs);
+            if (!isset($gapFiles[$key])) {
+                $gap = $workDir . '/gap_' . str_replace('.', '_', $key) . '.wav';
+                exec('ffmpeg -y -f lavfi -i anullsrc=r=' . $rate . ':cl=mono -t ' . escapeshellarg($key) .
+                    ' -c:a pcm_s16le ' . escapeshellarg($gap) . ' 2>/dev/null');
+                $gapFiles[$key] = (file_exists($gap) && filesize($gap) > 0) ? $gap : '';
+            }
+            if ($gapFiles[$key] !== '') {
+                $lines .= "file '" . str_replace("'", "'\\''", $gapFiles[$key]) . "'\n";
             }
         }
+        $list = $workDir . '/concat.txt';
         file_put_contents($list, $lines);
         $out = array();
         exec('ffmpeg -y -f concat -safe 0 -i ' . escapeshellarg($list) . ' -c copy ' . escapeshellarg($outPath) . ' 2>/dev/null', $out, $ret);
         $this->removeDir($workDir);
         if ($ret === 0 && file_exists($outPath) && filesize($outPath) > 0) return true;
-        return $this->runPiperLocal($spoken, $outPath, null);
+        return $this->runPiperLocal(self::speechReady($clean), $outPath, null);
     }
 
     private function synthesizeToFile($message, $path)
@@ -2899,6 +3118,7 @@ EOD;
             . $this->cacheKeyPart($this->config['MODEL'])
             . $this->cacheKeyPart($this->config['LENGTH_SCALE'])
             . $this->cacheKeyPart($this->config['SENTENCE_SILENCE'])
+            . $this->cacheKeyPart('pauses=' . implode(',', $this->getSpeechPauses()))
             . $this->cacheKeyPart($this->getLeadSilence())
             . $this->cacheKeyPart('dict=' . PiperDictionary::stamp($this->activeDictRules()))
             . $this->cacheKeyPart('text=' . self::TEXT_VERSION);
