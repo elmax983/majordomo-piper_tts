@@ -16,7 +16,7 @@ class piper_tts extends module
     // Версия правил предобработки текста (cleanText/preprocessText). Входит в
     // ключ кэша озвучки: при правке правил старые WAV перестают
     // переиспользоваться. Увеличивайте при изменениях preprocessText/cleanText.
-    const TEXT_VERSION = '2';
+    const TEXT_VERSION = '3';
 
     // Кнопка «Обновить Piper» показывается только когда обновление реально
     // есть или движок не запускается. Проверка версии на PyPI кэшируется
@@ -1064,19 +1064,50 @@ class piper_tts extends module
 
     public static function numberToText($n)
     {
+        return self::cardinal($n, false);
+    }
+
+    /** Количественное числительное прописью; $feminine — женский род (одна, две). */
+    private static function cardinal($n, $feminine = false)
+    {
         $n = (int)$n;
+        if ($n < 0) return 'минус ' . self::cardinal(-$n, $feminine);
         if ($n === 0) return 'ноль';
-        $units = array('', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять');
-        $unitsFem = array('', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять');
+        $scales = array(
+            array(1000000000000000000, array('квинтиллион', 'квинтиллиона', 'квинтиллионов'), false),
+            array(1000000000000000, array('квадриллион', 'квадриллиона', 'квадриллионов'), false),
+            array(1000000000000, array('триллион', 'триллиона', 'триллионов'), false),
+            array(1000000000, array('миллиард', 'миллиарда', 'миллиардов'), false),
+            array(1000000, array('миллион', 'миллиона', 'миллионов'), false),
+            array(1000, array('тысяча', 'тысячи', 'тысяч'), true),
+        );
+        $parts = array();
+        foreach ($scales as $s) {
+            list($scale, $forms, $fem) = $s;
+            if ($n >= $scale) {
+                $cnt = intdiv($n, $scale);
+                $n %= $scale;
+                $parts[] = self::triplet($cnt, $fem) . ' ' . self::pluralize($cnt, $forms);
+            }
+        }
+        if ($n > 0) {
+            $parts[] = self::triplet($n, $feminine);
+        }
+        return trim(implode(' ', $parts));
+    }
+
+    /** 1..999 прописью; $feminine — женский род. */
+    private static function triplet($n, $feminine = false)
+    {
+        $n = (int)$n % 1000;
+        if ($n <= 0) return '';
+        $units = $feminine
+            ? array('', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять')
+            : array('', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять');
         $teens = array('десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать');
         $tens = array('', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто');
         $hundreds = array('', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот');
         $result = '';
-        if ($n >= 1000) {
-            $th = (int)($n / 1000);
-            $result .= $unitsFem[$th] . ' тысяча ';
-            $n %= 1000;
-        }
         if ($n >= 100) {
             $result .= $hundreds[(int)($n / 100)] . ' ';
             $n %= 100;
@@ -1100,25 +1131,35 @@ class piper_tts extends module
      */
     public static function numberToTextGenitive($n)
     {
+        return self::genCardinal($n, false);
+    }
+
+    private static function genCardinal($n, $feminine = false)
+    {
         $n = (int)$n;
         if ($n === 0) return 'нуля';
-        if ($n < 0) return 'минус ' . self::numberToTextGenitive(-$n);
-        if ($n >= 1000000000) return (string)$n;
-        $r = array();
-        if ($n >= 1000000) {
-            $m = (int)($n / 1000000);
-            $r[] = self::genBelow1000($m, false) . ' ' . self::pluralize($m, array('миллиона', 'миллионов', 'миллионов'));
-            $n %= 1000000;
-        }
-        if ($n >= 1000) {
-            $th = (int)($n / 1000);
-            $r[] = self::genBelow1000($th, true) . ' ' . self::pluralize($th, array('тысячи', 'тысяч', 'тысяч'));
-            $n %= 1000;
+        if ($n < 0) return 'минус ' . self::genCardinal(-$n, $feminine);
+        $scales = array(
+            array(1000000000000000000, array('квинтиллиона', 'квинтиллионов', 'квинтиллионов'), false),
+            array(1000000000000000, array('квадриллиона', 'квадриллионов', 'квадриллионов'), false),
+            array(1000000000000, array('триллиона', 'триллионов', 'триллионов'), false),
+            array(1000000000, array('миллиарда', 'миллиардов', 'миллиардов'), false),
+            array(1000000, array('миллиона', 'миллионов', 'миллионов'), false),
+            array(1000, array('тысячи', 'тысяч', 'тысяч'), true),
+        );
+        $parts = array();
+        foreach ($scales as $s) {
+            list($scale, $forms, $fem) = $s;
+            if ($n >= $scale) {
+                $cnt = intdiv($n, $scale);
+                $n %= $scale;
+                $parts[] = self::genCardinal($cnt, $fem) . ' ' . self::pluralize($cnt, $forms);
+            }
         }
         if ($n > 0) {
-            $r[] = self::genBelow1000($n, false);
+            $parts[] = self::genBelow1000($n, $feminine);
         }
-        return trim(implode(' ', $r));
+        return trim(implode(' ', $parts));
     }
 
     /** 1..999 в родительном падеже; $fem — женский род (для «тысяча»). */
@@ -1135,6 +1176,24 @@ class piper_tts extends module
         elseif ($n >= 10) { $r .= $teens[$n - 10] . ' '; $n = 0; }
         if ($n > 0) { $r .= $units[$n] . ' '; }
         return trim($r);
+    }
+
+    /** Дробь в родительном падеже: «1,25» → «одной целой двадцати пяти сотых». */
+    private static function genitiveDecimal($whole, $frac)
+    {
+        $digits = strlen($frac);
+        $fracInt = (int)$frac;
+        $fracText = self::genCardinal($fracInt, true);
+        if ($digits <= 1) {
+            $forms = array('десятой', 'десятых', 'десятых');
+        } elseif ($digits === 2) {
+            $forms = array('сотой', 'сотых', 'сотых');
+        } else {
+            $forms = array('тысячной', 'тысячных', 'тысячных');
+        }
+        return self::genCardinal((int)$whole, true) . ' ' .
+            self::pluralize((int)$whole, array('целой', 'целых', 'целых')) . ' ' .
+            $fracText . ' ' . self::pluralize($fracInt, $forms);
     }
 
     /** Число из оборота «от … до …»: «+8» → «плюс восьми», «-3» → «минус трёх». */
@@ -1154,7 +1213,7 @@ class piper_tts extends module
                 if ($whole === 1) return $sign . 'полутора';
                 return $sign . self::numberToTextGenitive($whole) . ' с половиной';
             }
-            return $sign . $s; // прочие дроби разберёт общее правило ниже
+            if ($frac !== '') return $sign . self::genitiveDecimal($whole, $frac);
         }
         return $sign . self::numberToTextGenitive((int)$s);
     }
@@ -1168,18 +1227,20 @@ class piper_tts extends module
         $frac = $m[2];
         $fracInt = (int)$frac;
         if ($fracInt === 0) {
-            return self::numberToText($whole);
+            return self::cardinal($whole, false);
         }
-        $wholeText = self::numberToText($whole);
-        if (strlen($frac) === 1 && $fracInt === 5) {
-            return $wholeText . ' с половиной';
+        $wholeText = self::cardinal($whole, true);
+        $wholeWord = self::pluralize($whole, array('целая', 'целых', 'целых'));
+        $digits = strlen($frac);
+        $fracText = self::cardinal($fracInt, true);
+        if ($digits <= 1) {
+            $forms = array('десятая', 'десятых', 'десятых');
+        } elseif ($digits === 2) {
+            $forms = array('сотая', 'сотых', 'сотых');
+        } else {
+            $forms = array('тысячная', 'тысячных', 'тысячных');
         }
-        if (strlen($frac) === 1) {
-            $fracText = self::numberToText($fracInt);
-            $fracWord = self::pluralize($fracInt, array('десятая', 'десятых', 'десятых'));
-            return $wholeText . ' целых ' . $fracText . ' ' . $fracWord;
-        }
-        return $wholeText . ' целых ' . self::numberToText($fracInt);
+        return $wholeText . ' ' . $wholeWord . ' ' . $fracText . ' ' . self::pluralize($fracInt, $forms);
     }
 
     /**
@@ -1188,9 +1249,13 @@ class piper_tts extends module
      * единственного числа: «1,5 метра», «0,5 метра» → «полметра».
      * $forms: [«метр», «метра», «метров»].
      */
-    public static function numberWithUnit($num, $forms)
+    public static function numberWithUnit($num, $forms, $feminine = false)
     {
-        $num = str_replace(',', '.', $num);
+        $num = str_replace(',', '.', (string)$num);
+        if (strpos($num, '.') !== false) {
+            $trimmed = rtrim(rtrim($num, '0'), '.');
+            if ($trimmed !== '' && $trimmed !== '-') $num = $trimmed;
+        }
         if (strpos($num, '.') === false) {
             return $num . ' ' . self::pluralize((int)$num, $forms);
         }
@@ -1199,9 +1264,76 @@ class piper_tts extends module
         $frac = substr($num, $dot + 1);
         if ($frac === '5') {
             if ($whole === 0) return 'пол' . $forms[1];
-            if ($whole === 1) return 'полтора ' . $forms[1];
+            if ($whole === 1) return ($feminine ? 'полторы ' : 'полтора ') . $forms[1];
         }
         return self::expandDecimal($num) . ' ' . $forms[1];
+    }
+
+    /**
+     * Защита технических записей (даты, время, телефоны, IP, версии, ссылки)
+     * от числовой нормализации: иначе «31.12.2026» становится «тридцать один
+     * целых двенадцать», «192.168.1.10» — дробью, а телефонный дефис —
+     * диапазоном «от … до …». Возвращаются как есть (или с безопасной
+     * заменой разделителей) и подставляются обратно после всех правил.
+     */
+    private static function protectTechnicalTokens($text, &$store)
+    {
+        $store = array();
+        $put = function ($value) use (&$store) {
+            // Только управляющие/private-use символы: не буквы, не цифры и не
+            // знаки, которые могут задеть последующие правила.
+            $key = "\x01" . str_repeat("\xEE\x80\x80", count($store) + 1) . "\x02";
+            $store[$key] = $value;
+            return $key;
+        };
+
+        $text = preg_replace_callback('~https?://[^\s<>"\']+~u', function ($m) use ($put) {
+            return $put($m[0]);
+        }, $text);
+        $text = preg_replace_callback('~[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}~u', function ($m) use ($put) {
+            return $put($m[0]);
+        }, $text);
+        $text = preg_replace_callback('~\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b~u', function ($m) use ($put) {
+            $s = str_replace('T', ' ', $m[0]);
+            $s = preg_replace_callback('/([+-])(\d{2}:?\d{2})$/', function ($tz) {
+                return ($tz[1] === '+' ? ' плюс ' : ' минус ') . $tz[2];
+            }, $s);
+            $s = preg_replace('/Z$/i', ' по гринвичу', $s);
+            return $put($s);
+        }, $text);
+        $text = preg_replace_callback('~\b\d{1,2}[./]\d{1,2}[./](?:\d{4}|\d{2})\b~u', function ($m) use ($put) {
+            return $put(str_replace('/', '.', $m[0]));
+        }, $text);
+        $text = preg_replace_callback('~\b\d{1,2}:\d{2}(?::\d{2})?\b~u', function ($m) use ($put) {
+            return $put($m[0]);
+        }, $text);
+        $text = preg_replace_callback('~\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/\d{1,2})?\b~u', function ($m) use ($put) {
+            return $put(str_replace('/', ' ', $m[0]));
+        }, $text);
+        $text = preg_replace_callback('~\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b~u', function ($m) use ($put) {
+            return $put($m[0]);
+        }, $text);
+        $text = preg_replace_callback('~\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b~u', function ($m) use ($put) {
+            return $put($m[0]);
+        }, $text);
+        $text = preg_replace_callback('~\bv?\d+(?:\.\d+){2,}\b~u', function ($m) use ($put) {
+            return $put($m[0]);
+        }, $text);
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])\+?\d[\d \t().\-]{7,}\d(?![\p{L}\p{N}])~u', function ($m) use ($put) {
+            $raw = $m[0];
+            $digits = preg_replace('/\D+/u', '', $raw);
+            if (strlen($digits) < 10 || strlen($digits) > 15) return $raw;
+            if ($raw[0] !== '+' && !preg_match('/[\s()\-]/', $raw)) return $raw;
+            $out = trim(preg_replace('/[ \t().\-]+/', ' ', $raw));
+            if ($out !== '' && $out[0] === '+') $out = 'плюс ' . ltrim(substr($out, 1));
+            return $put($out);
+        }, $text);
+        return $text;
+    }
+
+    private static function restoreTechnicalTokens($text, $store)
+    {
+        return $store ? strtr($text, $store) : $text;
     }
 
     /**
@@ -1214,6 +1346,9 @@ class piper_tts extends module
      */
     private static function preprocessNumbers($text)
     {
+        $store = array();
+        $text = self::protectTechnicalTokens($text, $store);
+
         // «~» перед числом — «примерно»: «~86%» → «примерно 86 процентов».
         $text = preg_replace("/[\x7E\x{FF5E}\x{223C}]\s*(?=[+-]?\d)/u", 'примерно ', $text);
 
@@ -1225,7 +1360,7 @@ class piper_tts extends module
             return self::numberWithUnit($m[1], array('метр', 'метра', 'метров')) . ' в секунду';
         }, $text);
 
-        $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*°\s*C/ui', function($m) {
+        $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*°\s*[CСcс]/u', function($m) {
             return self::numberWithUnit($m[1], array('градус', 'градуса', 'градусов'));
         }, $text);
 
@@ -1261,11 +1396,14 @@ class piper_tts extends module
             return 'UTC' . $m[1];
         }, $text);
 
-        return $text;
+        return self::restoreTechnicalTokens($text, $store);
     }
 
     public static function preprocessText($text)
     {
+        $store = array();
+        $text = self::protectTechnicalTokens($text, $store);
+
         // Числа и единицы — до словаря (preprocessNumbers). Повторный вызов
         // здесь безвреден: шаблоны уже не совпадают.
         $text = self::preprocessNumbers($text);
@@ -1324,11 +1462,12 @@ class piper_tts extends module
         }, $text);
 
         // «C»/«С» сразу после числа (без знака градуса): «23C» → «23 градуса».
-        $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*[CС](?![\p{L}\p{N}])/u', function($m) {
+        // Пробел не допускаем: «23 с» — это секунды, а не градусы.
+        $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)[CС](?![\p{L}\p{N}])/u', function($m) {
             return self::numberWithUnit($m[1], array('градус', 'градуса', 'градусов'));
         }, $text);
 
-        $text = preg_replace_callback('/\b(\d+)[.,](\d+)\b/u', function($m) {
+        $text = preg_replace_callback('/(?<![\d.,])(\d+)[.,](\d+)(?![\d.,])/u', function($m) {
             return self::expandDecimal($m[1] . '.' . $m[2]);
         }, $text);
 
@@ -1359,10 +1498,11 @@ class piper_tts extends module
         $text = preg_replace('/\bACST\b/u', 'по дарвину', $text);
         $text = preg_replace('/\bAEST\b/u', 'по сиднею', $text);
 
-        // Убираем задвоенные пробелы, появившиеся при подстановке слов вместо знаков.
+        // Убираем задвоенные пробелы и пробелы перед знаком препинания.
+        $text = preg_replace('/[ \t]+([,.;:!?])/u', '$1', $text);
         $text = trim(preg_replace('/[ \t]{2,}/u', ' ', $text));
 
-        return $text;
+        return self::restoreTechnicalTokens($text, $store);
     }
 
     /**
