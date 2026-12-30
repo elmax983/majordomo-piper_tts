@@ -1686,6 +1686,33 @@ class piper_tts extends module
         $text = preg_replace_callback('/(?<![\p{L}\p{N}])(могу|можешь|может|можем|можете|могут|Могу|Можешь|Может|Можем|Можете|Могут)(?![\p{L}\p{N}])/u', function ($m) use ($modal) {
             return isset($modal[$m[1]]) ? $modal[$m[1]] : $m[1];
         }, $text);
+        // «сорок» (число 40) — ударение на первый слог, «со́рок»; espeak говорит «соро́к».
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])сорок(?![\p{L}\p{N}])/ui', function ($m) {
+            return preg_match('/^\p{Lu}/u', $m[0]) ? 'Со́рок' : 'со́рок';
+        }, $text);
+        // Императив «установи́те» (а не будущее «устано́вите»).
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])установи(те)?(?![\p{L}\p{N}])/ui', function ($m) {
+            $upper = preg_match('/^\p{Lu}/u', $m[0]) ? true : false;
+            $suffix = isset($m[1]) ? $m[1] : '';
+            return ($upper ? 'Установи́' : 'установи́') . $suffix;
+        }, $text);
+        // В «спальня» и формах espeak теряет мягкость «ль» перед согласной — сырые фонемы.
+        $spalnya = array(
+            'спальня' => 'spˈɑɭʲnʲʌ', 'спальне' => 'spˈɑɭʲnʲi',
+            'спальню' => 'spˈɑɭʲnʲu', 'спальни' => 'spˈɑɭʲnʲɪ',
+            'спальней' => 'spˈɑɭʲnʲij',
+            'Спальня' => 'spˈɑɭʲnʲʌ', 'Спальне' => 'spˈɑɭʲnʲi',
+            'Спальню' => 'spˈɑɭʲnʲu', 'Спальни' => 'spˈɑɭʲnʲɪ',
+            'Спальней' => 'spˈɑɭʲnʲij',
+        );
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(спальня|спальне|спальню|спальни|спальней)(?![\p{L}\p{N}])/ui', function ($m) use ($spalnya) {
+            $key = $m[1];
+            if (!isset($spalnya[$key])) {
+                $low = function_exists('mb_strtolower') ? mb_strtolower($key, 'UTF-8') : $key;
+                if (isset($spalnya[$low])) $key = $low;
+            }
+            return isset($spalnya[$key]) ? '[[' . $spalnya[$key] . ']]' : $m[0];
+        }, $text);
         return $text;
     }
 
