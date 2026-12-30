@@ -182,6 +182,14 @@ class piper_tts extends module
         return in_array($this->getArch(), array('x86_64', 'amd64', 'aarch64'));
     }
 
+    /** Локализованная строка по ключу LANG_<KEY> с запасным вариантом для CLI/событий. */
+    private function t($key, $fallback = '')
+    {
+        $name = 'LANG_' . $key;
+        if (defined($name)) return constant($name);
+        return $fallback !== '' ? $fallback : $key;
+    }
+
     private function log($msg)
     {
         if (function_exists('DebMes')) DebMes('piper_tts: ' . $msg, 'piper_tts');
@@ -255,18 +263,20 @@ class piper_tts extends module
         if (strpos($log, self::INSTALL_DONE_MARK) !== false) return array('done', $log);
         if (strpos($log, self::INSTALL_FAIL_MARK) !== false) return array('failed', $log);
 
-        $manual = "\n\nЗапустите установку в консоли сервера:\n\n    " . $this->manualInstallCommand() . "\n";
+        $manual = "\n\n" . $this->t('PIPER_TTS_MANUAL_RUN', 'Запустите установку в консоли сервера:') .
+            "\n\n    " . $this->manualInstallCommand() . "\n";
         if (trim($log) === '') {
             if ($age < self::INSTALL_START_TIMEOUT && $launch === '') return array('installing', '');
             $text = $launch !== ''
-                ? "Установщик не стартовал:\n" . $launch
-                : 'Установщик не стартовал и ничего не вывел.';
+                ? $this->t('PIPER_TTS_INSTALL_NOT_STARTED', 'Установщик не стартовал:') . "\n" . $launch
+                : $this->t('PIPER_TTS_INSTALL_NOT_STARTED_EMPTY', 'Установщик не стартовал и ничего не вывел.');
             return array('failed', $text . $manual);
         }
         $idle = time() - (int)@filemtime($logFile);
         if ($idle > self::INSTALL_STALE_TIME || $age > self::INSTALL_MAX_TIME) {
-            return array('failed', rtrim($log) . "\n\n[прервано: установщик остановился без завершения — " .
-                "вероятно, его прервал веб-сервер по тайм-ауту]" . ($launch !== '' ? "\n" . $launch : '') . $manual);
+            return array('failed', rtrim($log) . "\n\n" .
+                $this->t('PIPER_TTS_INSTALL_INTERRUPTED', '[прервано: установщик остановился без завершения — вероятно, его прервал веб-сервер по тайм-ауту]') .
+                ($launch !== '' ? "\n" . $launch : '') . $manual);
         }
         return array('installing', $log);
     }
@@ -378,16 +388,16 @@ class piper_tts extends module
         $bin = $this->piperBinary();
         $res = array('ok' => false, 'reason' => '');
         if (!is_file($bin)) {
-            $res['reason'] = 'не найден исполняемый файл piper';
+            $res['reason'] = $this->t('PIPER_TTS_HEALTH_NO_BIN', 'не найден исполняемый файл piper');
         } elseif (!is_executable($bin)) {
-            $res['reason'] = 'файл piper не исполняется';
+            $res['reason'] = $this->t('PIPER_TTS_HEALTH_NOT_EXEC', 'файл piper не исполняется');
         } elseif (!$this->functionEnabled('shell_exec')) {
             // Проверить запуск невозможно — не считаем движок сломанным.
             $res['ok'] = true;
         } else {
             $out = (string)@shell_exec(escapeshellarg($bin) . ' --help 2>&1');
             if (stripos($out, 'usage: piper') === false) {
-                $res['reason'] = 'движок Piper не запускается';
+                $res['reason'] = $this->t('PIPER_TTS_HEALTH_FAIL', 'движок Piper не запускается');
             } else {
                 $res['ok'] = true;
             }
@@ -892,7 +902,7 @@ class piper_tts extends module
             header('Content-Type: application/json; charset=utf-8');
             $text = $this->grB64('t64');
             if (trim($text) === '') {
-                echo json_encode(array('ok' => false, 'error' => 'пустой текст'));
+                echo json_encode(array('ok' => false, 'error' => $this->t('PIPER_TTS_ERR_EMPTY_TEXT', 'пустой текст')));
                 exit;
             }
             $this->applyTestOverrides();
@@ -915,7 +925,7 @@ class piper_tts extends module
                 $this->synthesizeToFile($text, $path);
             }
             if (!is_file($path) || filesize($path) == 0) {
-                echo json_encode(array('ok' => false, 'error' => 'синтез не удался'));
+                echo json_encode(array('ok' => false, 'error' => $this->t('PIPER_TTS_ERR_SYNTHESIS_FAILED', 'синтез не удался')));
                 exit;
             }
             // Отдаём корнево-относительный путь: BASE_URL на сервере может быть
@@ -1015,6 +1025,7 @@ class piper_tts extends module
         $out['INSTALL_HEALTH_REASON'] = $this->e($healthReason);
         $out['MANUAL_INSTALL'] = $this->e($this->manualInstallCommand());
 
+        $out['DICT_LANG'] = $this->dictLang();
         $tab = gr('tab');
         if (!$tab) $tab = 'settings';
         $out['TAB'] = $tab;
@@ -2665,10 +2676,10 @@ EOD;
     /** Команды JSON вкладки «Словарь» (AJAX из шаблона dictionary.html). */
     private function rulesCommand($cmd)
     {
-        if (!$this->ensureDictTable()) return array('ok' => false, 'error' => 'нет таблицы piper_dict');
+        if (!$this->ensureDictTable()) return array('ok' => false, 'error' => $this->t('PIPER_TTS_ERR_NO_DICT_TABLE', 'нет таблицы piper_dict'));
         $id = (int)gr('id');
         $rec = $id > 0 ? SQLSelectOne('SELECT * FROM piper_dict WHERE ID=' . $id) : array();
-        if ($id > 0 && !$rec && $cmd != 'rules_list' && $cmd != 'rule_save') return array('ok' => false, 'error' => 'правило не найдено');
+        if ($id > 0 && !$rec && $cmd != 'rules_list' && $cmd != 'rule_save') return array('ok' => false, 'error' => $this->t('PIPER_TTS_ERR_RULE_NOT_FOUND', 'правило не найдено'));
         switch ($cmd) {
             case 'rule_save':
                 $type = (string)gr('type');
@@ -2680,7 +2691,7 @@ EOD;
                 if (!in_array($lang, self::dictRulesLanguages(), true)) $lang = 'ru';
                 $dup = SQLSelectOne("SELECT ID FROM piper_dict WHERE LANG='" . DBSafe($lang) . "' AND MATCH_TYPE='" . DBSafe($type) .
                     "' AND BINARY PATTERN='" . DBSafe($pattern) . "' AND ID<>" . $id);
-                if ($dup) return array('ok' => false, 'error' => 'такое правило уже есть');
+                if ($dup) return array('ok' => false, 'error' => $this->t('PIPER_TTS_ERR_RULE_EXISTS', 'такое правило уже есть'));
                 $r = $rec ? $rec : array();
                 $r['LANG'] = $lang;
                 $r['MATCH_TYPE'] = $type;
@@ -2735,13 +2746,13 @@ EOD;
         $b64 = function ($s) { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); };
         $f = isset($_FILES['dict_file']) ? $_FILES['dict_file'] : null;
         if (!$f || !empty($f['error']) || !is_uploaded_file($f['tmp_name'])) {
-            return 'imported=0&ifail=' . $b64('файл не получен');
+            return 'imported=0&ifail=' . $b64($this->t('PIPER_TTS_ERR_FILE_NOT_RECEIVED', 'файл не получен'));
         }
-        if ($f['size'] > 2 * 1048576) return 'imported=0&ifail=' . $b64('файл больше 2 МБ');
-        if (!$this->ensureDictTable()) return 'imported=0&ifail=' . $b64('нет таблицы piper_dict');
+        if ($f['size'] > 2 * 1048576) return 'imported=0&ifail=' . $b64($this->t('PIPER_TTS_ERR_FILE_TOO_BIG', 'файл больше 2 МБ'));
+        if (!$this->ensureDictTable()) return 'imported=0&ifail=' . $b64($this->t('PIPER_TTS_ERR_NO_DICT_TABLE', 'нет таблицы piper_dict'));
         list($rules, $errors) = PiperDictionary::parse((string)file_get_contents($f['tmp_name']), $this->dictLang());
         if (gr('import_mode') === 'replace') {
-            if (!$rules) return 'imported=0&ifail=' . $b64('в файле нет правил — замена отменена');
+            if (!$rules) return 'imported=0&ifail=' . $b64($this->t('PIPER_TTS_ERR_NO_RULES_REPLACE', 'в файле нет правил — замена отменена'));
             SQLExec('DELETE FROM piper_dict');
         }
         $have = array();
@@ -3284,7 +3295,7 @@ EOD;
         $script = dirname(__FILE__) . '/bin/install.php';
         if ($php === null || !$this->functionEnabled('exec')) {
             $this->log('cannot run inline install (no php cli or exec disabled)');
-            file_put_contents($run . '/install.log', "\n[PiperSetup] FAILED: нет консольного PHP или exec отключён\n", FILE_APPEND);
+            file_put_contents($run . '/install.log', "\n[PiperSetup] FAILED: " . $this->t('PIPER_TTS_LOG_NO_CLI', 'нет консольного PHP или exec отключён') . "\n", FILE_APPEND);
             return false;
         }
         exec(escapeshellarg($php) . ' ' . escapeshellarg($script) . ' --job=' . escapeshellarg($run . '/job.json') .
