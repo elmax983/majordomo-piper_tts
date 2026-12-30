@@ -16,7 +16,7 @@ class piper_tts extends module
     // Версия правил предобработки текста (cleanText/preprocessText). Входит в
     // ключ кэша озвучки: при правке правил старые WAV перестают
     // переиспользоваться. Увеличивайте при изменениях preprocessText/cleanText.
-    const TEXT_VERSION = '3';
+    const TEXT_VERSION = '6';
 
     // Кнопка «Обновить Piper» показывается только когда обновление реально
     // есть или движок не запускается. Проверка версии на PyPI кэшируется
@@ -1257,7 +1257,9 @@ class piper_tts extends module
             if ($trimmed !== '' && $trimmed !== '-') $num = $trimmed;
         }
         if (strpos($num, '.') === false) {
-            return $num . ' ' . self::pluralize((int)$num, $forms);
+            $n = (int)$num;
+            if ($n === 0) return 'ноль ' . $forms[2];
+            return self::cardinal($n, $feminine) . ' ' . self::pluralize($n, $forms);
         }
         $dot = strpos($num, '.');
         $whole = (int)substr($num, 0, $dot);
@@ -1269,13 +1271,241 @@ class piper_tts extends module
         return self::expandDecimal($num) . ' ' . $forms[1];
     }
 
-    /**
-     * Защита технических записей (даты, время, телефоны, IP, версии, ссылки)
-     * от числовой нормализации: иначе «31.12.2026» становится «тридцать один
-     * целых двенадцать», «192.168.1.10» — дробью, а телефонный дефис —
-     * диапазоном «от … до …». Возвращаются как есть (или с безопасной
-     * заменой разделителей) и подставляются обратно после всех правил.
-     */
+    /** Число с единицей в винительном падеже для женского рода: «через 1 с» → «через одну секунду». */
+    private static function numberWithUnitAccusative($num, $formsNom, $formsAcc)
+    {
+        $num = str_replace(',', '.', (string)$num);
+        if (strpos($num, '.') !== false) {
+            return self::numberWithUnit($num, $formsNom, true);
+        }
+        $n = (int)$num;
+        $n1 = $n % 10; $n100 = $n % 100;
+        $unit = ($n1 === 1 && $n100 !== 11) ? $formsAcc[0] : self::pluralize($n, $formsAcc);
+        if ($n === 0) return 'ноль ' . $formsAcc[2];
+        $words = self::cardinal($n, true);
+        if ($n1 === 1 && $n100 !== 11) {
+            $words = preg_replace('/одна$/u', 'одну', $words);
+        }
+        return $words . ' ' . $unit;
+    }
+
+    /** Цифры по одной прописью: «007» → «ноль ноль семь», «900» → «девять ноль ноль». */
+    private static function digitsToText($digits)
+    {
+        static $names = array(
+            '0' => 'ноль', '1' => 'один', '2' => 'два', '3' => 'три', '4' => 'четыре',
+            '5' => 'пять', '6' => 'шесть', '7' => 'семь', '8' => 'восемь', '9' => 'девять',
+        );
+        $out = array();
+        foreach (preg_split('//u', (string)$digits, -1, PREG_SPLIT_NO_EMPTY) as $ch) {
+            if (isset($names[$ch])) $out[] = $names[$ch];
+        }
+        return implode(' ', $out);
+    }
+
+    /** Порядковое числительное 1..999: «первое»/«первого», «двадцать шестое»/«двадцать шестого». */
+    private static function ordinalWord($n, $neuter = false)
+    {
+        $n = (int)$n;
+        if ($n <= 0) return $neuter ? 'нулевое' : 'нулевого';
+        $hundredsCard = array('', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот');
+        $hundredsOrd = $neuter
+            ? array('', 'сотое', 'двухсотое', 'трёхсотое', 'четырёхсотое', 'пятисотое', 'шестисотое', 'семисотое', 'восьмисотое', 'девятисотое')
+            : array('', 'сотого', 'двухсотого', 'трёхсотого', 'четырёхсотого', 'пятисотого', 'шестисотого', 'семисотого', 'восьмисотого', 'девятисотого');
+        $tensCard = array('', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто');
+        $tensOrd = $neuter
+            ? array('', '', 'двадцатое', 'тридцатое', 'сороковое', 'пятидесятое', 'шестидесятое', 'семидесятое', 'восьмидесятое', 'девяностое')
+            : array('', '', 'двадцатого', 'тридцатого', 'сорокового', 'пятидесятого', 'шестидесятого', 'семидесятого', 'восьмидесятого', 'девяностого');
+        $teens = $neuter
+            ? array('десятое', 'одиннадцатое', 'двенадцатое', 'тринадцатое', 'четырнадцатое', 'пятнадцатое', 'шестнадцатое', 'семнадцатое', 'восемнадцатое', 'девятнадцатое')
+            : array('десятого', 'одиннадцатого', 'двенадцатого', 'тринадцатого', 'четырнадцатого', 'пятнадцатого', 'шестнадцатого', 'семнадцатого', 'восемнадцатого', 'девятнадцатого');
+        $units = $neuter
+            ? array('', 'первое', 'второе', 'третье', 'четвёртое', 'пятое', 'шестое', 'седьмое', 'восьмое', 'девятое')
+            : array('', 'первого', 'второго', 'третьего', 'четвёртого', 'пятого', 'шестого', 'седьмого', 'восьмого', 'девятого');
+        if ($n >= 100) {
+            $h = intdiv($n, 100);
+            $rest = $n % 100;
+            if ($rest === 0) return $hundredsOrd[$h];
+            return $hundredsCard[$h] . ' ' . self::ordinalWord($rest, $neuter);
+        }
+        if ($n >= 20) {
+            $t = intdiv($n, 10);
+            $u = $n % 10;
+            if ($u === 0) return $tensOrd[$t];
+            return $tensCard[$t] . ' ' . $units[$u];
+        }
+        if ($n >= 10) return $teens[$n - 10];
+        return $units[$n];
+    }
+
+    /** Год в родительном падеже: 2026 → «две тысячи двадцать шестого года». */
+    private static function yearToText($year)
+    {
+        $year = (int)$year;
+        if ($year < 100) $year += ($year < 50 ? 2000 : 1900);
+        if ($year >= 1000) {
+            $thousands = intdiv($year, 1000);
+            $rest = $year % 1000;
+            if ($rest === 0) {
+                $special = array(
+                    1 => 'тысячного', 2 => 'двухтысячного', 3 => 'трёхтысячного',
+                    4 => 'четырёхтысячного', 5 => 'пятитысячного', 6 => 'шеститысячного',
+                    7 => 'семитысячного', 8 => 'восьмитысячного', 9 => 'девятитысячного',
+                    10 => 'десятитысячного',
+                );
+                $base = isset($special[$thousands]) ? $special[$thousands] : self::cardinal($thousands, true) . ' тысячного';
+                return $base . ' года';
+            }
+            $thText = $thousands === 1
+                ? 'тысяча'
+                : self::cardinal($thousands, true) . ' ' . self::pluralize($thousands, array('тысяча', 'тысячи', 'тысяч'));
+            return $thText . ' ' . self::ordinalWord($rest, false) . ' года';
+        }
+        return self::ordinalWord($year, false) . ' года';
+    }
+
+    /** Порядковое числительное в предложном падеже: «первом», «двадцать шестом». */
+    private static function ordinalPrepositional($n)
+    {
+        $n = (int)$n;
+        if ($n <= 0) return 'нулевом';
+        $hundredsCard = array('', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот');
+        $hundredsOrd = array('', 'сотом', 'двухсотом', 'трёхсотом', 'четырёхсотом', 'пятисотом', 'шестисотом', 'семисотом', 'восьмисотом', 'девятисотом');
+        $tensCard = array('', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто');
+        $tensOrd = array('', '', 'двадцатом', 'тридцатом', 'сороковом', 'пятидесятом', 'шестидесятом', 'семидесятом', 'восьмидесятом', 'девяностом');
+        $teens = array('десятом', 'одиннадцатом', 'двенадцатом', 'тринадцатом', 'четырнадцатом', 'пятнадцатом', 'шестнадцатом', 'семнадцатом', 'восемнадцатом', 'девятнадцатом');
+        $units = array('', 'первом', 'втором', 'третьем', 'четвёртом', 'пятом', 'шестом', 'седьмом', 'восьмом', 'девятом');
+        if ($n >= 100) {
+            $h = intdiv($n, 100); $rest = $n % 100;
+            if ($rest === 0) return $hundredsOrd[$h];
+            return $hundredsCard[$h] . ' ' . self::ordinalPrepositional($rest);
+        }
+        if ($n >= 20) {
+            $t = intdiv($n, 10); $u = $n % 10;
+            if ($u === 0) return $tensOrd[$t];
+            return $tensCard[$t] . ' ' . $units[$u];
+        }
+        if ($n >= 10) return $teens[$n - 10];
+        return $units[$n];
+    }
+
+    /** Год в предложном падеже: 2026 → «две тысячи двадцать шестом году». */
+    private static function yearToTextPrepositional($year)
+    {
+        $year = (int)$year;
+        if ($year >= 1000) {
+            $thousands = intdiv($year, 1000);
+            $rest = $year % 1000;
+            if ($rest === 0) {
+                $special = array(
+                    1 => 'тысячном', 2 => 'двухтысячном', 3 => 'трёхтысячном',
+                    4 => 'четырёхтысячном', 5 => 'пятитысячном', 6 => 'шеститысячном',
+                    7 => 'семитысячном', 8 => 'восьмитысячном', 9 => 'девятитысячном',
+                    10 => 'десятитысячном',
+                );
+                $base = isset($special[$thousands]) ? $special[$thousands] : self::cardinal($thousands, true) . ' тысячном';
+                return $base . ' году';
+            }
+            $thText = $thousands === 1
+                ? 'тысяча'
+                : self::cardinal($thousands, true) . ' ' . self::pluralize($thousands, array('тысяча', 'тысячи', 'тысяч'));
+            return $thText . ' ' . self::ordinalPrepositional($rest) . ' году';
+        }
+        return self::ordinalPrepositional($year) . ' году';
+    }
+
+    /** Дата словами: «31.12.2026» → «тридцать первое декабря две тысячи двадцать шестого года». */    /** Дата словами: «31.12.2026» → «тридцать первое декабря две тысячи двадцать шестого года». */
+    private static function dateToText($day, $month, $year, $genitive = false)
+    {
+        $day = (int)$day; $month = (int)$month; $year = (int)$year;
+        if ($year < 100) $year += ($year < 50 ? 2000 : 1900);
+        if (!checkdate($month, $day, $year)) return null;
+        $months = array(
+            1 => 'января', 2 => 'февраля', 3 => 'марта', 4 => 'апреля',
+            5 => 'мая', 6 => 'июня', 7 => 'июля', 8 => 'августа',
+            9 => 'сентября', 10 => 'октября', 11 => 'ноября', 12 => 'декабря',
+        );
+        $dayText = self::ordinalWord($day, !$genitive);
+        return $dayText . ' ' . $months[$month] . ' ' . self::yearToText($year);
+    }
+
+    /** Время словами: «14:30» → «14 часов 30 минут», «14:00» → «14 часов ровно». */
+    private static function timeToText($h, $m, $s = null)
+    {
+        $h = (int)$h; $m = (int)$m;
+        $out = self::numberWithUnit($h, array('час', 'часа', 'часов'));
+        if ($m === 0) {
+            $out .= ' ровно';
+        } else {
+            $out .= ' ' . self::numberWithUnit($m, array('минута', 'минуты', 'минут'), true);
+        }
+        if ($s !== null && $s !== '') {
+            $s = (int)$s;
+            if ($s > 0) $out .= ' ' . self::numberWithUnit($s, array('секунда', 'секунды', 'секунд'), true);
+        }
+        return $out;
+    }
+
+    /** Часовой пояс по смещению ISO: +03:00 → «по москве», Z → «по гринвичу». */
+    private static function tzOffsetToText($tz)
+    {
+        $tz = strtoupper(trim((string)$tz));
+        if ($tz === '' || $tz === 'Z') return $tz === 'Z' ? 'по гринвичу' : '';
+        if (!preg_match('/^([+-])(\d{2}):?(\d{2})$/', $tz, $m)) return '';
+        $sign = $m[1]; $h = (int)$m[2]; $min = (int)$m[3];
+        if ($min === 0) {
+            $tzPos = array(0 => 'гринвичу', 1 => 'центральноевропейскому', 2 => 'калининграду', 3 => 'москве', 4 => 'самаре', 5 => 'екатеринбургу', 6 => 'омску', 7 => 'красноярску', 8 => 'иркутску', 9 => 'якутску', 10 => 'владивостоку', 11 => 'магадану', 12 => 'камчатке');
+            $tzNeg = array(1 => 'азорам', 2 => 'бразилии', 3 => 'аргентине', 4 => 'нью-йорку', 5 => 'чикаго', 6 => 'денверу', 7 => 'лос-анджелесу', 8 => 'анкориджу', 9 => 'гавайям', 10 => 'острову пасхи');
+            if ($sign === '+' && isset($tzPos[$h])) return 'по ' . $tzPos[$h];
+            if ($sign === '-' && isset($tzNeg[$h])) return 'по ' . $tzNeg[$h];
+        }
+        $out = ($sign === '+' ? 'плюс ' : 'минус ') . self::numberWithUnit($h, array('час', 'часа', 'часов'));
+        if ($min > 0) $out .= ' ' . self::numberWithUnit($min, array('минута', 'минуты', 'минут'));
+        return $out;
+    }
+
+    /** Версия по частям: 2.0.1 → «2 точка ноль точка 1», 1.02.3 → «1 точка ноль два точка 3». */
+    private static function versionToText($version)
+    {
+        $parts = array();
+        foreach (explode('.', (string)$version) as $p) {
+            if ($p === '0') $parts[] = 'ноль';
+            elseif (strlen($p) > 1 && $p[0] === '0') $parts[] = self::digitsToText($p);
+            else $parts[] = self::numberToText((int)$p);
+        }
+        return implode(' точка ', $parts);
+    }
+
+    /** IPv4 словами с явными «точка»: 192.168.1.10 → «192 точка 168 точка 1 точка 10». */
+    private static function ipv4ToText($raw)
+    {
+        $cidr = null; $port = null;
+        if (strpos($raw, '/') !== false) {
+            list($raw, $cidr) = explode('/', $raw, 2);
+        }
+        if (strpos($raw, ':') !== false) {
+            list($raw, $port) = explode(':', $raw, 2);
+        }
+        $octets = explode('.', $raw);
+        if (count($octets) !== 4) return null;
+        $parts = array();
+        foreach ($octets as $o) {
+            if (!preg_match('/^\d{1,3}$/', $o) || (int)$o > 255) return null;
+            if ($o === '0') {
+                $parts[] = 'ноль';
+            } elseif (strlen($o) > 1 && $o[0] === '0') {
+                $parts[] = self::digitsToText($o);
+            } else {
+                $parts[] = self::numberToText((int)$o);
+            }
+        }
+        $out = implode(' точка ', $parts);
+        if ($port !== null && $port !== '') $out .= ', порт ' . self::digitsToText($port);
+        if ($cidr !== null && $cidr !== '') $out .= ', маска ' . $cidr;
+        return $out;
+    }
+
+    /** Защита и нормализация технических записей (даты, время, телефоны, IP, версии, ссылки). */
     private static function protectTechnicalTokens($text, &$store)
     {
         $store = array();
@@ -1286,6 +1516,7 @@ class piper_tts extends module
             $store[$key] = $value;
             return $key;
         };
+        $preps = 'до|от|с|со|к|ко|по|после|перед|около';
 
         $text = preg_replace_callback('~https?://[^\s<>"\']+~u', function ($m) use ($put) {
             return $put($m[0]);
@@ -1293,47 +1524,169 @@ class piper_tts extends module
         $text = preg_replace_callback('~[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}~u', function ($m) use ($put) {
             return $put($m[0]);
         }, $text);
-        $text = preg_replace_callback('~\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b~u', function ($m) use ($put) {
-            $s = str_replace('T', ' ', $m[0]);
-            $s = preg_replace_callback('/([+-])(\d{2}:?\d{2})$/', function ($tz) {
-                return ($tz[1] === '+' ? ' плюс ' : ' минус ') . $tz[2];
-            }, $s);
-            $s = preg_replace('/Z$/i', ' по гринвичу', $s);
-            return $put($s);
+
+        // ISO-дата и дата-время: 2026-12-31, 2026-12-31T14:30:00+03:00.
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(?:(' . $preps . ')\s+)?(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?(?![\d])~u', function ($m) use ($put) {
+            $date = self::dateToText($m[4], $m[3], $m[2], $m[1] !== '');
+            if ($date === null) return $put($m[0]);
+            $out = ($m[1] !== '' ? $m[1] . ' ' : '') . $date;
+            $hh = isset($m[5]) ? $m[5] : '';
+            $mm = isset($m[6]) ? $m[6] : '';
+            $ss = isset($m[7]) ? $m[7] : '';
+            $tzRaw = isset($m[8]) ? $m[8] : '';
+            if ($hh !== '' && $mm !== '') {
+                $out .= ', ' . self::timeToText($hh, $mm, $ss !== '' ? $ss : null);
+            }
+            if ($tzRaw !== '') {
+                $tz = self::tzOffsetToText($tzRaw);
+                if ($tz !== '') $out .= ' ' . $tz;
+            }
+            return $put($out);
         }, $text);
-        $text = preg_replace_callback('~\b\d{1,2}[./]\d{1,2}[./](?:\d{4}|\d{2})\b~u', function ($m) use ($put) {
-            return $put(str_replace('/', '.', $m[0]));
+
+        // Год с предлогом: «в 2026 году» → «в две тысячи двадцать шестом году»,
+        // «с 2026 года» → «с две тысячи двадцать шестого года».
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(в|во|о|об)\s+(\d{4})\s+году(?![\p{L}\p{N}])~ui', function ($m) use ($put) {
+            return $put($m[1] . ' ' . self::yearToTextPrepositional((int)$m[2]));
         }, $text);
-        $text = preg_replace_callback('~\b\d{1,2}:\d{2}(?::\d{2})?\b~u', function ($m) use ($put) {
-            return $put($m[0]);
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(до|от|с|со|после|к|ко)\s+(\d{4})\s+года(?![\p{L}\p{N}])~ui', function ($m) use ($put) {
+            return $put($m[1] . ' ' . self::yearToText((int)$m[2]));
         }, $text);
-        $text = preg_replace_callback('~\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/\d{1,2})?\b~u', function ($m) use ($put) {
-            return $put(str_replace('/', ' ', $m[0]));
+
+        // IPv4 с необязательными портом/маской — до дат и времени.
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/\d{1,2})?(?![\p{L}\p{N}])~u', function ($m) use ($put) {
+            $txt = self::ipv4ToText($m[0]);
+            return $put($txt === null ? $m[0] : $txt);
         }, $text);
+
+        // Даты ДД.ММ.ГГГГ / ДД/ММ/ГГГГ / ДД-ММ-ГГ, в т.ч. после предлогов (до 01/02/2027).
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(?:(' . $preps . ')\s+)?(?:(\d{1,2})[./-](\d{1,2})[./-](\d{4})|(\d{2})[./-](\d{2})[./-](\d{2}))(?![\d])~u', function ($m) use ($put) {
+            if (isset($m[4]) && $m[4] !== '') {
+                $d = (int)$m[2]; $mo = (int)$m[3]; $y = (int)$m[4];
+            } else {
+                $d = (int)$m[5]; $mo = (int)$m[6]; $y = (int)$m[7];
+            }
+            $date = self::dateToText($d, $mo, $y, $m[1] !== '');
+            if ($date === null) return $put($m[0]);
+            return $put(($m[1] !== '' ? $m[1] . ' ' : '') . $date);
+        }, $text);
+
+        // Дата с месяцем словом: «1 января 2026 года» → «первое января две тысячи двадцать шестого года».
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(?:(' . $preps . ')\s+)?(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+(\d{4}))?(?:\s+года)?(?![\p{L}\p{N}])~ui', function ($m) use ($put) {
+            $day = (int)$m[2];
+            if ($day < 1 || $day > 31) return $put($m[0]);
+            $months = array(
+                1 => 'января', 2 => 'февраля', 3 => 'марта', 4 => 'апреля',
+                5 => 'мая', 6 => 'июня', 7 => 'июля', 8 => 'августа',
+                9 => 'сентября', 10 => 'октября', 11 => 'ноября', 12 => 'декабря',
+            );
+            $patterns = array(
+                1 => '/^январ/ui', 2 => '/^феврал/ui', 3 => '/^март/ui', 4 => '/^апрел/ui',
+                5 => '/^ма[йя]/ui', 6 => '/^июн/ui', 7 => '/^июл/ui', 8 => '/^август/ui',
+                9 => '/^сентябр/ui', 10 => '/^октябр/ui', 11 => '/^ноябр/ui', 12 => '/^декабр/ui',
+            );
+            $mo = 0;
+            foreach ($patterns as $num => $re) {
+                if (preg_match($re, $m[3])) { $mo = $num; break; }
+            }
+            if ($mo === 0) return $put($m[0]);
+            $out = ($m[1] !== '' ? $m[1] . ' ' : '') . self::ordinalWord($day, $m[1] === '') . ' ' . $months[$mo];
+            if (!empty($m[4])) $out .= ' ' . self::yearToText((int)$m[4]);
+            return $put($out);
+        }, $text);
+
+        // Время ЧЧ:ММ(:СС). Не трогаем смещения вида +03:00 и части URL/портов.
+        $text = preg_replace_callback('~(?<![\d:+\-])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![\d:])~u', function ($m) use ($put) {
+            return $put(self::timeToText($m[1], $m[2], isset($m[3]) && $m[3] !== '' ? $m[3] : null));
+        }, $text);
+
         $text = preg_replace_callback('~\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b~u', function ($m) use ($put) {
             return $put($m[0]);
         }, $text);
         $text = preg_replace_callback('~\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b~u', function ($m) use ($put) {
             return $put($m[0]);
         }, $text);
-        $text = preg_replace_callback('~\bv?\d+(?:\.\d+){2,}\b~u', function ($m) use ($put) {
-            return $put($m[0]);
+
+        // Версии: v1.2.3 → «версия 1 точка 2 точка 3», 3.4.5 → «3 точка 4 точка 5».
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])(?:(версия|version)\s*:?\s+)?[vV]\s*(\d+(?:\.\d+){2,})\b~ui', function ($m) use ($put) {
+            $prefix = isset($m[1]) && $m[1] !== '' ? $m[1] . ' ' : 'версия ';
+            return $put($prefix . self::versionToText($m[2]));
         }, $text);
+        $text = preg_replace_callback('~\b(\d+(?:\.\d+){2,})\b~u', function ($m) use ($put) {
+            return $put(self::versionToText($m[1]));
+        }, $text);
+
+        // Телефон: группы цифр читаются как числа (плюс семь, девятьсот, сто двадцать три...).
         $text = preg_replace_callback('~(?<![\p{L}\p{N}])\+?\d[\d \t().\-]{7,}\d(?![\p{L}\p{N}])~u', function ($m) use ($put) {
-            $raw = $m[0];
+            $raw = trim($m[0]);
             $digits = preg_replace('/\D+/u', '', $raw);
             if (strlen($digits) < 10 || strlen($digits) > 15) return $raw;
-            if ($raw[0] !== '+' && !preg_match('/[\s()\-]/', $raw)) return $raw;
-            $out = trim(preg_replace('/[ \t().\-]+/', ' ', $raw));
-            if ($out !== '' && $out[0] === '+') $out = 'плюс ' . ltrim(substr($out, 1));
+            if ($raw[0] !== '+') {
+                if (strlen($digits) > 11 || !in_array($digits[0], array('7', '8', '9'), true)) return $raw;
+                if (!preg_match('/[\s()\-]/', $raw)) return $raw;
+            }
+            $groups = preg_split('/\D+/u', $raw, -1, PREG_SPLIT_NO_EMPTY);
+            $parts = array();
+            foreach ($groups as $g) {
+                if ($g === '0') $parts[] = 'ноль';
+                elseif (strlen($g) > 1 && $g[0] === '0') $parts[] = self::digitsToText($g);
+                else $parts[] = self::numberToText((int)$g);
+            }
+            $out = implode(' ', $parts);
+            if ($raw[0] === '+') $out = 'плюс ' . $out;
             return $put($out);
         }, $text);
+
+        // Многозвенные номера через дефис (заказ 123-45-67) — не диапазон.
+        $text = preg_replace_callback('~(?<![\p{L}\p{N}])\d+(?:-\d+){2,}(?![\p{L}\p{N}])~u', function ($m) use ($put) {
+            $parts = array();
+            foreach (explode('-', $m[0]) as $g) {
+                if ($g === '0') $parts[] = 'ноль';
+                elseif (strlen($g) > 1 && $g[0] === '0') $parts[] = self::digitsToText($g);
+                else $parts[] = self::numberToText((int)$g);
+            }
+            return $put(implode(' ', $parts));
+        }, $text);
+
         return $text;
     }
 
     private static function restoreTechnicalTokens($text, $store)
     {
         return $store ? strtr($text, $store) : $text;
+    }
+
+    /**
+     * Пишем «ноль» мягко: в русском фонемайзере espeak конечный «ль» теряет
+     * палатализацию, поэтому для локального Piper подменяем слово блоком
+     * сырых фонем [[nˈoɭʲ]] (piper-tts 1.9+ понимает [[...]]). Для показа
+     * в интерфейсе/справке остаётся обычное слово «ноль».
+     */
+    public static function speechReady($text)
+    {
+        $text = (string)$text;
+        if (strpos($text, 'ноль') !== false || strpos($text, 'Ноль') !== false) {
+            $text = preg_replace('/(?<![\p{L}\p{N}])ноль(?![\p{L}\p{N}])/ui', '[[nˈoɭʲ]]', $text);
+        }
+        // Ударения, которые русский espeak ставит не туда (или теряет в потоке).
+        // U+0301 после гласной espeak понимает и переносит ударение как надо.
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])как\s+дела(?![\p{L}\p{N}])/ui', function ($m) {
+            return preg_replace('/(?<![\p{L}\p{N}])дела/iu', 'дела́', $m[0]);
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])экстренн([а-яё]*)/ui', function ($m) {
+            $upper = preg_match('/^\p{Lu}/u', $m[0]) ? true : false;
+            return ($upper ? 'Экстре́нн' : 'экстре́нн') . (isset($m[1]) ? $m[1] : '');
+        }, $text);
+        $modal = array(
+            'могу' => 'могу́', 'можешь' => 'мо́жешь', 'может' => 'мо́жет',
+            'можем' => 'мо́жем', 'можете' => 'мо́жете', 'могут' => 'мо́гут',
+            'Могу' => 'Могу́', 'Можешь' => 'Мо́жешь', 'Может' => 'Мо́жет',
+            'Можем' => 'Мо́жем', 'Можете' => 'Мо́жете', 'Могут' => 'Мо́гут',
+        );
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(могу|можешь|может|можем|можете|могут|Могу|Можешь|Может|Можем|Можете|Могут)(?![\p{L}\p{N}])/u', function ($m) use ($modal) {
+            return isset($modal[$m[1]]) ? $modal[$m[1]] : $m[1];
+        }, $text);
+        return $text;
     }
 
     /**
@@ -1349,6 +1702,34 @@ class piper_tts extends module
         $store = array();
         $text = self::protectTechnicalTokens($text, $store);
 
+        // PIN/PIN-код: цифры читаем по одной.
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(?:PIN|пин)[-\s]*(?:код)?\s+(\d{4,8})(?![\p{L}\p{N}])/ui', function($m) {
+            return 'пин ' . self::digitsToText($m[1]);
+        }, $text);
+
+        // Частые термины умного дома — по-русски, чтобы Piper не читал их как английские.
+        $terms = array(
+            '/(?<![\p{L}\p{N}])Wi-?Fi(?![\p{L}\p{N}])/ui' => 'вай фай',
+            '/(?<![\p{L}\p{N}])MQTT(?![\p{L}\p{N}])/ui' => 'эм ку ти ти',
+            '/(?<![\p{L}\p{N}])HTTPS(?![\p{L}\p{N}])/ui' => 'эйч ти ти пи эс',
+            '/(?<![\p{L}\p{N}])HTTP(?![\p{L}\p{N}])/ui' => 'эйч ти ти пи',
+            '/(?<![\p{L}\p{N}])USB(?![\p{L}\p{N}])/ui' => 'ю эс би',
+            '/(?<![\p{L}\p{N}])HDMI(?![\p{L}\p{N}])/ui' => 'эйч ди эм ай',
+            '/(?<![\p{L}\p{N}])API(?![\p{L}\p{N}])/ui' => 'эй пи ай',
+            '/(?<![\p{L}\p{N}])URL(?![\p{L}\p{N}])/ui' => 'урл',
+            '/(?<![\p{L}\p{N}])JSON(?![\p{L}\p{N}])/ui' => 'джейсон',
+            '/(?<![\p{L}\p{N}])PIN(?![\p{L}\p{N}])/ui' => 'пин',
+            '/(?<![\p{L}\p{N}])Zigbee(?![\p{L}\p{N}])/ui' => 'зигби',
+            '/(?<![\p{L}\p{N}])Telegram(?![\p{L}\p{N}])/ui' => 'телеграм',
+            '/(?<![\p{L}\p{N}])Majordomo(?![\p{L}\p{N}])/ui' => 'мажордомо',
+        );
+        foreach ($terms as $re => $rep) $text = preg_replace($re, $rep, $text);
+
+        // Пробелы как разделитель тысяч: «1 234,56» → «1234,56», «1 234 567» → «1234567».
+        $text = preg_replace_callback('/(?<![\d.,])\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?![\d])/u', function($m) {
+            return preg_replace('/[ \x{00A0}\x{202F}]+/u', '', $m[0]);
+        }, $text);
+
         // «~» перед числом — «примерно»: «~86%» → «примерно 86 процентов».
         $text = preg_replace("/[\x7E\x{FF5E}\x{223C}]\s*(?=[+-]?\d)/u", 'примерно ', $text);
 
@@ -1358,6 +1739,13 @@ class piper_tts extends module
         }, $text);
         $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*м\s*\/\s*с/ui', function($m) {
             return self::numberWithUnit($m[1], array('метр', 'метра', 'метров')) . ' в секунду';
+        }, $text);
+
+        // «около +9°C» — родительный падеж после предлога: «около плюс девяти градусов».
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])около\s+([+-]?)(\d+)\s*°\s*[CСcс]/ui', function($m) {
+            $sign = $m[1] === '+' ? 'плюс ' : (($m[1] === '-' || $m[1] === '−') ? 'минус ' : '');
+            $n = (int)$m[2];
+            return 'около ' . $sign . self::numberToTextGenitive($n) . ' ' . self::pluralize($n, array('градуса', 'градусов', 'градусов'));
         }, $text);
 
         $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*°\s*[CСcс]/u', function($m) {
@@ -1374,6 +1762,71 @@ class piper_tts extends module
 
         $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*мм\b/u', function($m) {
             return self::numberWithUnit($m[1], array('миллиметр', 'миллиметра', 'миллиметров'));
+        }, $text);
+
+        // Валюта и электрические единицы: «1 234,56 ₽», «220 В», «1,5 кВт», «50 Гц».
+        $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*(?:₽|руб\.?)(?![а-яёa-z])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('рубль', 'рубля', 'рублей'));
+        }, $text);
+        $elec = array(
+            array('кВт', array('киловатт', 'киловатта', 'киловатт')),
+            array('МВт', array('мегаватт', 'мегаватта', 'мегаватт')),
+            array('мВт', array('милливатт', 'милливатта', 'милливатт')),
+            array('Вт', array('ватт', 'ватта', 'ватт')),
+            array('кВ', array('киловольт', 'киловольта', 'киловольт')),
+            array('мВ', array('милливольт', 'милливольта', 'милливольт')),
+            array('В', array('вольт', 'вольта', 'вольт')),
+            array('мА', array('миллиампер', 'миллиампера', 'миллиампер')),
+            array('А', array('ампер', 'ампера', 'ампер')),
+            array('кГц', array('килогерц', 'килогерца', 'килогерц')),
+            array('МГц', array('мегагерц', 'мегагерца', 'мегагерц')),
+            array('Гц', array('герц', 'герца', 'герц')),
+            array('кОм', array('килоом', 'килоома', 'килоом')),
+            array('МОм', array('мегаом', 'мегаома', 'мегаом')),
+            array('Ом', array('ом', 'ома', 'ом')),
+        );
+        foreach ($elec as $u) {
+            $unit = $u[0]; $forms = $u[1];
+            $text = preg_replace_callback('/(\d+(?:[.,]\d+)?)\s*' . preg_quote($unit, '/') . '(?![а-яёa-zA-Z])/u', function($m) use ($forms) {
+                return self::numberWithUnit($m[1], $forms);
+            }, $text);
+        }
+
+        // Секунды и другие короткие единицы: «23 с» → «23 секунды», но «5 с половиной» не трогаем.
+        $notSeconds = 'половин|лишн|копейк|чем|учет|учёт|помощ|прицеп|хвост|небольш|утра|вечера|ночи|дня|начала|конца|момента|целью|другой|одной|двумя|тремя|четырьмя|пяти|шести|семи|восьми|девяти|десяти|него|неё|нее|них|тобой|вами|нами|этим|тем|тех|этих|того|сего';
+        // «через 1 с» → «через одну секунду» (винительный падеж женского рода).
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(через|за|спустя)\s+(\d+(?:[.,]\d+)?)\s*(с|сек\.?)(?![а-яёa-z0-9])(?!\s*(?:' . $notSeconds . '))/ui', function($m) {
+            return $m[1] . ' ' . self::numberWithUnitAccusative($m[2], array('секунда', 'секунды', 'секунд'), array('секунду', 'секунды', 'секунд')) . (substr($m[3], -1) === '.' ? '.' : '');
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*(с|сек\.?)(?![а-яёa-z0-9])(?!\s*(?:' . $notSeconds . '))/ui', function($m) {
+            return self::numberWithUnit($m[1], array('секунда', 'секунды', 'секунд'), true) . (substr($m[2], -1) === '.' ? '.' : '');
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(через|за|спустя)\s+(\d+(?:[.,]\d+)?)\s*мин(\.?)(?![а-яёa-z0-9])/ui', function($m) {
+            return $m[1] . ' ' . self::numberWithUnitAccusative($m[2], array('минута', 'минуты', 'минут'), array('минуту', 'минуты', 'минут')) . (isset($m[3]) ? $m[3] : '');
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*мин(\.?)(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('минута', 'минуты', 'минут'), true) . (isset($m[2]) ? $m[2] : '');
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*кг(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('килограмм', 'килограмма', 'килограммов'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*см(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('сантиметр', 'сантиметра', 'сантиметров'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*км(?![а-яёa-z0-9\/])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('километр', 'километра', 'километров'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*мл(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('миллилитр', 'миллилитра', 'миллилитров'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*м(?![а-яёa-z0-9\/])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('метр', 'метра', 'метров'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*л(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('литр', 'литра', 'литров'));
+        }, $text);
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+(?:[.,]\d+)?)\s*ч(\.?)(?![а-яёa-z0-9])/ui', function($m) {
+            return self::numberWithUnit($m[1], array('час', 'часа', 'часов')) . (isset($m[2]) ? $m[2] : '');
         }, $text);
 
         // Смещение UTC: «UTC+3» → «по москве». Именно до словаря.
@@ -1396,6 +1849,12 @@ class piper_tts extends module
             return 'UTC' . $m[1];
         }, $text);
 
+        // Ведущие нули и одиночный ноль: «007» → «ноль ноль семь», «0» → «ноль».
+        $text = preg_replace_callback('/(?<![\d.,])0\d+(?!\d|[.,]\d)/u', function($m) {
+            return self::digitsToText($m[0]);
+        }, $text);
+        $text = preg_replace('/(?<![\d.,])0(?!\d|[.,]\d)/u', 'ноль', $text);
+
         return self::restoreTechnicalTokens($text, $store);
     }
 
@@ -1417,11 +1876,6 @@ class piper_tts extends module
 
         // Тире между числами — это диапазон: «5-10» → «от 5 до 10».
         $text = preg_replace('/(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)/u', 'от ${1} до ${2}', $text);
-
-        // Тире между словами (обязательно с пробелами) — тоже диапазон.
-        // Именно дефис/короткое тире: длинное «—» в русском обычно разделяет
-        // части фразы, поэтому его не трогаем.
-        $text = preg_replace('/(\p{L}+)\s+[-–]\s+(\p{L}+)/u', 'от ${1} до ${2}', $text);
 
         // «=»: между числами — «равно», иначе — «равняется». Родственные знаки.
         $text = preg_replace('/(\d+(?:[.,]\d+)?)\s*=\s*(\d+(?:[.,]\d+)?)/u', '${1} равно ${2}', $text);
@@ -1498,6 +1952,19 @@ class piper_tts extends module
         $text = preg_replace('/\bACST\b/u', 'по дарвину', $text);
         $text = preg_replace('/\bAEST\b/u', 'по сиднею', $text);
 
+        // «темп» — заимствование с твёрдым «т»: espeak читает «тʲэмп», правим на «тэмп».
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])темп(а|у|ом|е|ы|ов|ам|ами|ах)?(?![\p{L}\p{N}])/iu', function ($m) {
+            $upper = preg_match('/^\p{Lu}/u', $m[0]) ? true : false;
+            $suffix = isset($m[1]) ? $m[1] : '';
+            return ($upper ? 'Т' : 'т') . 'эмп' . $suffix;
+        }, $text);
+
+        // Оставшиеся одиночные целые числа — словами: espeak путает «7»/«ноль»
+        // в цифрах, а слова читает предсказуемо и с правильным ударением.
+        $text = preg_replace_callback('/(?<![\p{L}\p{N}])(\d+)(?![\p{L}\p{N}])/u', function($m) {
+            return self::numberToText((int)$m[1]);
+        }, $text);
+
         // Убираем задвоенные пробелы и пробелы перед знаком препинания.
         $text = preg_replace('/[ \t]+([,.;:!?])/u', '$1', $text);
         $text = trim(preg_replace('/[ \t]{2,}/u', ' ', $text));
@@ -1530,7 +1997,42 @@ class piper_tts extends module
         $clean = str_replace(array("\r\n", "\r", "\n", "\t"), ' ', (string)$text);
         $clean = preg_replace('/[^\p{L}\p{N}\s.,!?;:\x{2013}\x{2014}\x{2019}\x{201C}\x{201D}\x{2026}()-]/u', ' ', $clean);
         $clean = preg_replace('/\s+/u', ' ', $clean);
-        return trim($clean);
+        $clean = trim($clean);
+        return self::normalizePunctuation($clean);
+    }
+
+    /**
+     * Приводим знаки препинания к виду, который Piper/espeak реально слышит:
+     * многоточие и скобки он молча выбрасывает, короткий дефис с пробелами —
+     * тоже. Меняем их на запятые/точку/тире, чтобы интонация и паузы не терялись.
+     */
+    private static function normalizePunctuation($text)
+    {
+        $text = (string)$text;
+        // Многоточие: в середине фразы — пауза-запятая, в конце/перед заглавной — точка.
+        $text = preg_replace_callback('/(?:\.{3,}|…)(\s*)([^\s]?)/u', function($m) {
+            $next = isset($m[2]) ? $m[2] : '';
+            if ($next === '') return '.';
+            if (preg_match('/^\p{Ll}/u', $next)) return ', ' . $next;
+            if (preg_match('/^[?!.,;:]/u', $next)) return $next;
+            return '. ' . $next;
+        }, $text);
+        // Скобки espeak игнорирует — превращаем в паузы-запятые.
+        $text = str_replace(array('(', ')'), ', ', $text);
+        // Тире с пробелами по краям: espeak понимает «—» как паузу.
+        $text = preg_replace('/(?<=\s)[-–—](?=\s)/u', '—', $text);
+        // Пробелы перед знаками и дубли запятых после скобок/многоточий.
+        for ($i = 0; $i < 2; $i++) {
+            $text = preg_replace('/\s+([,.;:!?])/u', '$1', $text);
+            $text = preg_replace('/,\s*,+/u', ',', $text);
+            $text = preg_replace('/,\s*([.!?;:])/u', '$1', $text);
+        }
+        $text = preg_replace('/([.!?;:])\s*,+\s*/u', '$1 ', $text);
+        $text = preg_replace('/\s*([—–-])\s*,+\s*/u', ' $1 ', $text);
+        $text = preg_replace('/([!?])\1+/u', '$1', $text);
+        $text = preg_replace('/^[,\s]+/u', '', $text);
+        $text = preg_replace('/,\s*$/u', '.', $text);
+        return trim(preg_replace('/[ \t]{2,}/u', ' ', $text));
     }
 
     /**
@@ -2128,6 +2630,130 @@ EOD;
         return 'imported=' . $added . '&skipped=' . $skipped . ($errors ? '&ierr=' . $b64(implode("\n", array_slice($errors, 0, 20))) : '');
     }
 
+    /** Запуск локального Piper для одного фрагмента текста. */
+    private function runPiperLocal($text, $outPath, $sentenceSilence = null, &$error = '')
+    {
+        $bin = method_exists($this, 'piperBinary') ? $this->piperBinary() : $this->config['PIPER_BIN'];
+        $model = $this->config['MODEL'];
+        $ls = $this->config['LENGTH_SCALE'];
+        $ss = $sentenceSilence !== null ? $sentenceSilence : $this->config['SENTENCE_SILENCE'];
+        if (!is_file($model)) {
+            $this->log('model file not found: ' . $model . ' (MODELS_DIR=' . $this->config['MODELS_DIR'] . ')');
+        }
+        $cmd = 'printf %s ' . escapeshellarg($text) . ' | ' .
+            escapeshellarg($bin) .
+            ' --model ' . escapeshellarg($model) .
+            ' --length-scale ' . escapeshellarg($ls) .
+            ' --sentence-silence ' . escapeshellarg($ss) .
+            ' --noise-scale 0.667 --noise-w 0.8' .
+            ' --output-file ' . escapeshellarg($outPath);
+        $out = array();
+        exec($cmd . ' 2>&1', $out, $ret);
+        $error = trim(implode(' ', $out));
+        return ($ret === 0 && file_exists($outPath) && filesize($outPath) > 0);
+    }
+
+    /**
+     * Интонация по знаку в конце предложения: Piper/espeak почти не меняет
+     * мелодику от ?/!, поэтому поднимаем тон в конце вопроса и чуть выше/громче
+     * делаем восклицание (rubberband с сохранением формант).
+     */
+    private function applyIntonationToWav($wav, $kind)
+    {
+        if (!$this->haveTool('ffmpeg') || !$this->haveTool('ffprobe')) return false;
+        $dur = (float)trim((string)@shell_exec('ffprobe -v error -show_entries format=duration -of csv=p=0 ' . escapeshellarg($wav) . ' 2>/dev/null'));
+        if ($dur <= 0.05) return false;
+        $rate = (int)trim((string)@shell_exec('ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of csv=p=0 ' . escapeshellarg($wav) . ' 2>/dev/null'));
+        if ($rate <= 0) $rate = 22050;
+        $tmp = $wav . '.inton.wav';
+        if ($kind === 'question') {
+            $tail = min(0.85, max(0.35, $dur * 0.5));
+            $start = $dur - $tail;
+            if ($start < 0.12) {
+                $filter = '[0:a]rubberband=pitch=1.16:formant=preserved[out]';
+            } else {
+                $filter = '[0:a]atrim=start=0:end=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS[head];' .
+                    '[0:a]atrim=start=' . sprintf('%.3f', $start) . ',asetpts=PTS-STARTPTS,rubberband=pitch=1.24:formant=preserved[tail];' .
+                    '[head][tail]acrossfade=d=0.035:c1=tri:c2=tri[out]';
+            }
+        } else {
+            $filter = '[0:a]rubberband=pitch=1.10:formant=preserved,volume=1.25[out]';
+        }
+        $cmd = 'ffmpeg -y -i ' . escapeshellarg($wav) . ' -filter_complex ' . escapeshellarg($filter) .
+            ' -map "[out]" -ar ' . $rate . ' -ac 1 -f wav -c:a pcm_s16le ' . escapeshellarg($tmp) . ' 2>&1';
+        $out = array();
+        exec($cmd, $out, $ret);
+        if ($ret === 0 && file_exists($tmp) && filesize($tmp) > 0 && @rename($tmp, $wav)) {
+            return true;
+        }
+        @unlink($tmp);
+        return false;
+    }
+
+    /** Локальный синтез: обычные фразы одним вызовом, с ?/! — по предложениям с интонацией. */
+    private function synthesizeLocalWithIntonation($clean, $outPath)
+    {
+        $spoken = self::speechReady($clean);
+        $hasIntonation = (bool)preg_match('/[?!]/u', $clean);
+        if (!$hasIntonation || !$this->haveTool('ffmpeg')) {
+            return $this->runPiperLocal($spoken, $outPath, null);
+        }
+        $sentences = $this->splitSentences($clean);
+        $workDir = $outPath . '.sents';
+        if (!@mkdir($workDir, 0777, true) && !is_dir($workDir)) {
+            return $this->runPiperLocal($spoken, $outPath, null);
+        }
+        $ok = true;
+        $parts = array();
+        foreach ($sentences as $i => $sentence) {
+            $trim = rtrim($sentence);
+            $intent = '';
+            if (substr($trim, -1) === '?') $intent = 'question';
+            elseif (substr($trim, -1) === '!') $intent = 'exclaim';
+            $part = $workDir . '/part' . $i . '.wav';
+            if (!$this->runPiperLocal(self::speechReady($sentence), $part, 0)) {
+                $ok = false;
+                break;
+            }
+            if ($intent !== '') $this->applyIntonationToWav($part, $intent);
+            $parts[] = $part;
+        }
+        if (!$ok || !$parts) {
+            $this->removeDir($workDir);
+            return $this->runPiperLocal($spoken, $outPath, null);
+        }
+        if (count($parts) === 1) {
+            if (!@rename($parts[0], $outPath)) @copy($parts[0], $outPath);
+            $this->removeDir($workDir);
+            return file_exists($outPath) && filesize($outPath) > 0;
+        }
+        $rate = 22050;
+        $probe = @shell_exec('ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of csv=p=0 ' . escapeshellarg($parts[0]) . ' 2>/dev/null');
+        if (is_string($probe) && (int)trim($probe) > 0) $rate = (int)trim($probe);
+        $silence = (float)$this->config['SENTENCE_SILENCE'];
+        $gap = '';
+        if ($silence > 0) {
+            $gap = $workDir . '/gap.wav';
+            exec('ffmpeg -y -f lavfi -i anullsrc=r=' . $rate . ':cl=mono -t ' . escapeshellarg((string)$silence) .
+                ' -c:a pcm_s16le ' . escapeshellarg($gap) . ' 2>/dev/null');
+            if (!file_exists($gap)) $gap = '';
+        }
+        $list = $workDir . '/concat.txt';
+        $lines = '';
+        foreach ($parts as $i => $part) {
+            $lines .= "file '" . str_replace("'", "'\\''", $part) . "'\n";
+            if ($gap !== '' && $i < count($parts) - 1) {
+                $lines .= "file '" . str_replace("'", "'\\''", $gap) . "'\n";
+            }
+        }
+        file_put_contents($list, $lines);
+        $out = array();
+        exec('ffmpeg -y -f concat -safe 0 -i ' . escapeshellarg($list) . ' -c copy ' . escapeshellarg($outPath) . ' 2>/dev/null', $out, $ret);
+        $this->removeDir($workDir);
+        if ($ret === 0 && file_exists($outPath) && filesize($outPath) > 0) return true;
+        return $this->runPiperLocal($spoken, $outPath, null);
+    }
+
     private function synthesizeToFile($message, $path)
     {
         // Порядок: числовая нормализация → словарь → остальная нормализация
@@ -2146,25 +2772,7 @@ EOD;
         if ($this->isRemoteMode()) {
             $ok = $this->synthesizeRemoteWithSilence($clean, $path);
         } else {
-            $bin = $this->config['PIPER_BIN'];
-            $model = $this->config['MODEL'];
-            $ls = $this->config['LENGTH_SCALE'];
-            $ss = $this->config['SENTENCE_SILENCE'];
-            // Отсутствующий файл иначе превращается в безликое «synthesis failed»:
-            // причина бывает разной — модель не скачана, либо в конфиге осталось
-            // имя голоса вместо пути к .onnx (см. resolveModelPath()).
-            if (!is_file($model)) {
-                $this->log('model file not found: ' . $model . ' (MODELS_DIR=' . $this->config['MODELS_DIR'] . ')');
-            }
-            $cmd = 'printf %s ' . escapeshellarg($clean) . ' | ' .
-                escapeshellarg($bin) .
-                ' --model ' . escapeshellarg($model) .
-                ' --length-scale ' . escapeshellarg($ls) .
-                ' --sentence-silence ' . escapeshellarg($ss) .
-                ' --noise-scale 0.667 --noise-w 0.8' .
-                ' --output-file ' . escapeshellarg($path);
-            exec($cmd . ' 2>&1', $out, $ret);
-            $ok = ($ret === 0 && file_exists($path));
+            $ok = $this->synthesizeLocalWithIntonation($clean, $path);
         }
 
         if (!$ok) {
