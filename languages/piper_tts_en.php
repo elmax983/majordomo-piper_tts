@@ -87,7 +87,7 @@ $dictionary = array(
     'PIPER_TTS_EXPLAIN_READ' => 'Will be read as',
     'PIPER_TTS_TEST' => 'Test',
     'PIPER_TTS_TEST_BTN' => 'Test',
-    'PIPER_TTS_TEST_HINT' => 'The voice and parameters are taken from this page — saving is optional. "Test" plays the phrase here in the admin, with the dictionary applied; "Explain" shows which rules matched and how the phrase will be read.',
+    'PIPER_TTS_TEST_HINT' => 'The voice and parameters are taken from this page — saving is optional. "Test" plays the phrase here in the admin, with the dictionary applied; while it plays the button changes to "Stop". "Explain" shows which rules matched and how the phrase will be read.',
     'PIPER_TTS_IO_TITLE' => 'Import and export',
     'PIPER_TTS_EXPORT_BTN' => 'Export to file',
     'PIPER_TTS_IMPORT_BTN' => 'Import',
@@ -206,19 +206,19 @@ $dictionary = array(
                 <dt>Recommended model</dt>
                 <dd><strong>irina / medium</strong> — Russian female voice, good quality with moderate resource usage (~200 MB RAM). For low-end devices use <strong>irina / low</strong>.</dd>
             </dl>',
-    'PIPER_TTS_HELP_SPEED_TITLE' => 'Speed (Length Scale)',
+    'PIPER_TTS_HELP_SPEED_TITLE' => 'Speed (×)',
     'PIPER_TTS_HELP_SPEED_BODY' => '<dl class="dl-horizontal">
                 <dt>Purpose</dt>
-                <dd>Controls the speech rate. Values below 1.0 are faster, values above 1.0 are slower.</dd>
+                <dd>Controls speech speed as a multiplier: values below 1.00× are slower, values above 1.00× are faster.</dd>
 
                 <dt>Range</dt>
-                <dd>from <strong>0.50</strong> (very fast) to <strong>1.50</strong> (very slow). Default is <strong>1.00</strong>.</dd>
+                <dd>from <strong>0.67×</strong> (slow) to <strong>2.00×</strong> (fast). Default is about <strong>1.05×</strong> (Piper <code>length_scale</code> 0.95).</dd>
 
                 <dt>Examples</dt>
-                <dd><code>0.80</code> — faster reading;<br><code>1.20</code> — measured, clear pronunciation;<br><code>1.50</code> — maximum slowness, for long texts.</dd>
+                <dd><code>0.67×</code> — slow, measured speech;<br><code>1.00×</code> — normal;<br><code>1.50×</code> — fast;<br><code>2.00×</code> — very fast.</dd>
 
                 <dt>How it works</dt>
-                <dd>The parameter is passed to Piper as <code>--length-scale</code> (locally) or in the HTTP request as <code>length_scale</code> (remotely).</dd>
+                <dd>The slider shows the speed multiplier; the module converts it to Piper <code>length_scale = 1 / speed</code> and passes <code>--length-scale</code> (locally) or <code>length_scale</code> in the HTTP request (remotely).</dd>
             </dl>',
     'PIPER_TTS_HELP_SILENCE_TITLE' => 'Sentence silence and punctuation pauses',
     'PIPER_TTS_HELP_SILENCE_BODY' => '<dl class="dl-horizontal">
@@ -511,6 +511,7 @@ chown -R www-data:www-data /opt/piper/voices
     'PIPER_TTS_HELP_WS_HIDDEN_BODY' => '<p>When a browser tab goes to the background (<code>document.hidden</code>), the WebSocket player automatically <strong>closes the connection</strong>. When the tab becomes visible again (<code>visible</code>), the connection is restored.</p>
             <p>This is done so that TTS notifications are not played simultaneously in all open tabs. If a tab is inactive, the <code>PIPER_TTS</code> event will not arrive via WS and the sound will not play. The active tab is the only recipient.</p>
             <p>The player does not use <code>localStorage</code>, <code>flock</code> or <code>claim_job</code> — only the <code>visibilitychange</code> event. This is more reliable and simpler.</p>',
+    'PIPER_TTS_STOP_BTN' => 'Stop',
 );
 
 foreach ($dictionary as $k => $v) {

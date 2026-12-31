@@ -1027,6 +1027,9 @@ class piper_tts extends module
         }
 
         $out['LENGTH_SCALE'] = $this->e($this->config['LENGTH_SCALE']);
+        $lengthScale = (float)$this->config['LENGTH_SCALE'];
+        if ($lengthScale <= 0) $lengthScale = 1.0;
+        $out['SPEED'] = number_format(1 / $lengthScale, 2, '.', '');
         $out['SENTENCE_SILENCE'] = $this->e($this->config['SENTENCE_SILENCE']);
         $out['PAUSE_COMMA'] = $this->e($this->config['PAUSE_COMMA']);
         $out['PAUSE_COLON'] = $this->e($this->config['PAUSE_COLON']);
@@ -1509,7 +1512,7 @@ class piper_tts extends module
         return self::ordinalPrepositional($year) . ' году';
     }
 
-    /** Дата словами: «31.12.2026» → «тридцать первое декабря две тысячи двадцать шестого года». */    /** Дата словами: «31.12.2026» → «тридцать первое декабря две тысячи двадцать шестого года». */
+    /** Дата словами: «31.12.2026» → «тридцать первое декабря две тысячи двадцать шестого года». */
     private static function dateToText($day, $month, $year, $genitive = false)
     {
         $day = (int)$day; $month = (int)$month; $year = (int)$year;

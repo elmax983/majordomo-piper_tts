@@ -87,7 +87,7 @@ $dictionary = array(
     'PIPER_TTS_EXPLAIN_READ' => 'Как будет прочитано',
     'PIPER_TTS_TEST' => 'Проверка',
     'PIPER_TTS_TEST_BTN' => 'Проверить',
-    'PIPER_TTS_TEST_HINT' => 'Голос и параметры берутся со страницы — сохранять не обязательно. «Проверить» озвучивает фразу здесь, в админке, с учётом словаря; «Разбор» показывает, какие правила сработали и как фраза будет прочитана.',
+    'PIPER_TTS_TEST_HINT' => 'Голос и параметры берутся со страницы — сохранять не обязательно. «Проверить» озвучивает фразу здесь, в админке, с учётом словаря; пока звук играет, кнопка меняется на «Остановить». «Разбор» показывает, какие правила сработали и как фраза будет прочитана.',
     'PIPER_TTS_IO_TITLE' => 'Импорт и экспорт',
     'PIPER_TTS_EXPORT_BTN' => 'Экспорт в файл',
     'PIPER_TTS_IMPORT_BTN' => 'Импортировать',
@@ -206,19 +206,19 @@ $dictionary = array(
                 <dt>Рекомендуемая модель</dt>
                 <dd><strong>irina / medium</strong> — русский женский голос, хорошее качество при умеренном потреблении ресурсов (~200 МБ ОЗУ). Для слабых устройств — <strong>irina / low</strong>.</dd>
             </dl>',
-    'PIPER_TTS_HELP_SPEED_TITLE' => 'Скорость (Length Scale)',
+    'PIPER_TTS_HELP_SPEED_TITLE' => 'Скорость (×)',
     'PIPER_TTS_HELP_SPEED_BODY' => '<dl class="dl-horizontal">
                 <dt>Назначение</dt>
-                <dd>Регулирует темп речи. Значение меньше 1.0 — быстрее, больше 1.0 — медленнее.</dd>
+                <dd>Регулирует скорость речи как множитель: значения меньше 1.00× — медленнее, больше 1.00× — быстрее.</dd>
 
                 <dt>Диапазон</dt>
-                <dd>от <strong>0.50</strong> (очень быстро) до <strong>1.50</strong> (очень медленно). По умолчанию <strong>1.00</strong>.</dd>
+                <dd>от <strong>0.67×</strong> (медленно) до <strong>2.00×</strong> (быстро). По умолчанию около <strong>1.05×</strong> (Piper <code>length_scale</code> 0.95).</dd>
 
                 <dt>Примеры</dt>
-                <dd><code>0.80</code> — ускоренное чтение;<br><code>1.20</code> — размеренное, чёткое произношение;<br><code>1.50</code> — максимально медленно, для длинных текстов.</dd>
+                <dd><code>0.67×</code> — медленная, размеренная речь;<br><code>1.00×</code> — обычный темп;<br><code>1.50×</code> — ускоренное чтение;<br><code>2.00×</code> — очень быстро.</dd>
 
                 <dt>Как работает</dt>
-                <dd>Параметр передаётся в Piper как <code>--length-scale</code> (локально) или в HTTP-запросе как <code>length_scale</code> (удалённо).</dd>
+                <dd>Ползунок показывает множитель скорости; модуль переводит его в <code>length_scale = 1 / speed</code> и передаёт в Piper как <code>--length-scale</code> (локально) или <code>length_scale</code> в HTTP-запросе (удалённо).</dd>
             </dl>',
     'PIPER_TTS_HELP_SILENCE_TITLE' => 'Пауза между предложениями и паузы после знаков',
     'PIPER_TTS_HELP_SILENCE_BODY' => '<dl class="dl-horizontal">
@@ -511,6 +511,7 @@ chown -R www-data:www-data /opt/piper/voices
     'PIPER_TTS_HELP_WS_HIDDEN_BODY' => '<p>Когда вкладка браузера уходит в фон (<code>document.hidden</code>), WebSocket-плеер автоматически <strong>закрывает соединение</strong>. При возврате на вкладку (<code>visible</code>) соединение восстанавливается.</p>
             <p>Это сделано, чтобы TTS-уведомления не воспроизводились одновременно на всех открытых вкладках. Если вкладка неактивна, событие <code>PIPER_TTS</code> через WS не придёт, и звук не проиграется. Активная вкладка — единственный получатель.</p>
             <p>Плеер не использует <code>localStorage</code>, <code>flock</code> или <code>claim_job</code> — только событие <code>visibilitychange</code>. Это надёжнее и проще.</p>',
+    'PIPER_TTS_STOP_BTN' => 'Остановить',
 );
 
 foreach ($dictionary as $k => $v) {
