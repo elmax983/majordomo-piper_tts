@@ -7,6 +7,10 @@ $dictionary = array(
     'PIPER_TTS_MODELS_DIR' => 'Models directory',
     'PIPER_TTS_LENGTH_SCALE' => 'Speed',
     'PIPER_TTS_SENTENCE_SILENCE' => 'Sentence silence',
+    'PIPER_TTS_PAUSE_COMMA' => 'Pause after comma, s',
+    'PIPER_TTS_PAUSE_COLON' => 'Pause after colon/semicolon, s',
+    'PIPER_TTS_PAUSE_DASH' => 'Pause after dash, s',
+    'PIPER_TTS_PAUSE_ELLIPSIS' => 'Pause after ellipsis, s',
     'PIPER_TTS_LEAD_SILENCE' => 'Lead silence, s',
     'PIPER_TTS_USE_CACHE' => 'Save cache (repeated phrases are not re-synthesized)',
     'PIPER_TTS_CACHE_DIR' => 'Cache directory',
@@ -108,7 +112,7 @@ $dictionary = array(
     'PIPER_TTS_ABOUT_INTERNAL_ACCOUNT' => 'Internal account in',
     'PIPER_TTS_ABOUT_AUTHOR' => 'Author:',
     'PIPER_TTS_ABOUT_AUTHOR_NAME' => 'Oleg Malov',
-    'PIPER_TTS_TEST_PHRASE' => 'In Moscow it is about +9°C now, cloudy, feels like +7°. Light wind (~1.5 m/s), high humidity (~86%). Today: cloudy, light rain in places, +8…+11° during the day.',
+    'PIPER_TTS_TEST_PHRASE' => 'On 31.12.2027 it is +21°C at home, while outside it is -18°C and a snowstorm; check that the door is locked! The bedroom, alarm clock and fridge — check once more: server 192.168.1.10:8080, ping 12 ms, 15 GB free... All set? Install v4.1.7 by February 1: the price is 3 450,75 ₽, and in 2027 there is a 15% discount! Call +7 900 123-45-67 after 18:00 if you can; the meeting is 2027-12-31T18:30:00+03:00, door code 45-67-89 — Wi-Fi password: eight characters!',
     'PIPER_TTS_DICT_TRY_PHRASE' => 'Smart home: in the kitchen 23°C, humidity 45%.',
     'PIPER_TTS_DICT_ERR_TYPE' => 'Unknown rule type',
     'PIPER_TTS_DICT_ERR_EMPTY' => 'Empty “What” field',
@@ -216,16 +220,20 @@ $dictionary = array(
                 <dt>How it works</dt>
                 <dd>The parameter is passed to Piper as <code>--length-scale</code> (locally) or in the HTTP request as <code>length_scale</code> (remotely).</dd>
             </dl>',
-    'PIPER_TTS_HELP_SILENCE_TITLE' => 'Sentence silence',
+    'PIPER_TTS_HELP_SILENCE_TITLE' => 'Sentence silence and punctuation pauses',
     'PIPER_TTS_HELP_SILENCE_BODY' => '<dl class="dl-horizontal">
                 <dt>Purpose</dt>
-                <dd>Adds a pause (in seconds) between sentences in the synthesized text. Useful for long texts to make speech sound more natural.</dd>
+                <dd>Pause (in seconds) between sentences, plus separate pauses after commas, colons/semicolons, dashes and ellipses. Each segment is synthesized separately, edge silence is trimmed, and pauses are inserted by the sliders — handy for tuning speech to your ear.</dd>
 
                 <dt>Range</dt>
-                <dd>from <strong>0.00</strong> (no pause) to <strong>0.50</strong> seconds. Default is <strong>0.15</strong>.</dd>
+                <dd>between sentences — from <strong>0</strong> to <strong>2.00</strong> s (default <strong>0.15</strong>);
+                after a comma — up to <strong>1.50</strong> s (<strong>0.10</strong>);
+                after a colon/semicolon — up to <strong>1.50</strong> s (<strong>0.16</strong>);
+                after a dash — up to <strong>2.00</strong> s (<strong>0.22</strong>);
+                after an ellipsis — up to <strong>2.00</strong> s (<strong>0.35</strong>).</dd>
 
                 <dt>How it works</dt>
-                <dd>The text is split into sentences, each sentence is synthesized separately, and then they are joined with the specified pause.</dd>
+                <dd>The text is split into sentences and clauses by punctuation, each segment is synthesized separately, then joined with the configured pause. In remote mode and terminals, sentence pauses are available.</dd>
             </dl>',
     'PIPER_TTS_HELP_LEAD_TITLE' => 'Lead silence',
     'PIPER_TTS_HELP_LEAD_BODY' => '<dl class="dl-horizontal">
