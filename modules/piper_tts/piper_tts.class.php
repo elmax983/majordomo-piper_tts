@@ -1787,10 +1787,6 @@ class piper_tts extends module
         $text = preg_replace_callback('/(?<![\p{L}\p{N}])как\s+дела(?![\p{L}\p{N}])/ui', function ($m) {
             return preg_replace('/(?<![\p{L}\p{N}])дела/iu', 'дела́', $m[0]);
         }, $text);
-        $text = preg_replace_callback('/(?<![\p{L}\p{N}])экстренн([а-яё]*)/ui', function ($m) {
-            $upper = preg_match('/^\p{Lu}/u', $m[0]) ? true : false;
-            return ($upper ? 'Экстре́нн' : 'экстре́нн') . (isset($m[1]) ? $m[1] : '');
-        }, $text);
         $modal = array(
             'могу' => 'могу́', 'можешь' => 'мо́жешь', 'может' => 'мо́жет',
             'можем' => 'мо́жем', 'можете' => 'мо́жете', 'могут' => 'мо́гут',
